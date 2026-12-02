@@ -19,6 +19,7 @@ permissions:
 
 jobs:
   check:
+    if: github.repository == 'kyannon/gba-ds' # (upstream's cheat list: this fork doesn't keep its own)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
