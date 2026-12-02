@@ -18,8 +18,11 @@ web-player publishing), these rules replace it here:
   "Upstream check" workflow opens an issue when upstream has a newer release.
 - **Releases:** the changelog's top section is this fork's
   (`## vX.Y.Z+muos: ... (date)`, above upstream's sections); push a tag
-  `vX.Y.Z-muos` on `main` (`-muos.2` and so on for a second release of the
-  same upstream version). `.github/workflows/muos-release.yml` builds the
+  `vX.Y.Z-muos` on `main`. A fix before the next upstream version replaces
+  that release (the owner's choice, Dec 2, 2026: no `-muos.2`): its changes go
+  into the same changelog section, and the release and its tag are deleted and
+  made again on the new `main` (`gh api` DELETE releases/<id> and
+  git/refs/tags/<tag>, then the workflow with the tag). `.github/workflows/muos-release.yml` builds the
   `.muxapp` and publishes the GitHub release with that section as its notes.
 - **Commits:** the session's own identity (not kyannon's author line).
 - **Upstream-only workflows** (android, regress, web-player, wiki) are limited

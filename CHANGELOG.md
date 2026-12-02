@@ -1,12 +1,5 @@
 # Changelog
 
-## v1.7+muos.2: GBA DS External Core for muOS (2026-12-02)
-
-### Fixes
-- **Settings > Controls > Hotkeys showed "Hotkey button" twice more at the bottom of the list, and Previous / Next save slot were missing from it.** Both save slot hotkeys are in the list again, and the extra rows are gone.
-- **Rumble strength now changes how strong the rumble feels on muOS.** muOS's motors are only on or off, so 20% to 100% all felt the same and 10% didn't rumble at all. The motor is now pulsed, on for a larger part of the time the higher the strength, and 10% rumbles too.
-- **Menu + R2 switches fast forward on and off from the start**, as v1.7+muos's notes said. Before, it only did for players who had *Press R2 to switch* in v1.6+muos; everyone else had to give it a button in Settings > Controls > Hotkeys first. A button you already gave it is kept.
-
 ## v1.7+muos: GBA DS External Core for muOS (2026-12-02)
 
 Upstream GBA DS v1.7 (its sections below, from v1.6.1) with muOS support. Since v1.6+muos:
@@ -19,12 +12,17 @@ Upstream GBA DS v1.7 (its sections below, from v1.6.1) with muOS support. Since 
 ### Changed on muOS
 - **One display** (Settings > Screens) is upstream's setting now, with this fork's split as its choice **Both, pixel perfect** (the game at a whole-number size, 2x on a 640x480 screen, and the map in the rest). It replaces the Layout row; your choice carries over (Game and second screen becomes Both, pixel perfect, Game only becomes Game only). Upstream's other choices (side by side, stacked, a second screen of half, 40% or 30%) are there too, though they don't keep the game pixel perfect.
 - **Fast forward** works as upstream's now: hold R2, and **Menu + R2** switches it on and off (set in Settings > Controls > Hotkeys). It replaces the Fast forward button setting; if you had *Press R2 to switch*, Menu + R2 is set for you. The small "FF" sign still shows while it's switched on.
-- **Rumble** is upstream's **Rumble strength** (Settings > Controls; 0% turns it off, and it buzzes once when you change it), still driving muOS's own motor. It replaces the Rumble on / off row; Off carries over as 0%. muOS's motors are on or off, so it runs from 20% up.
+- **Rumble** is upstream's **Rumble strength** (Settings > Controls; 0% turns it off, and it buzzes once when you change it), still driving muOS's own motor. It replaces the Rumble on / off row; Off carries over as 0%. muOS's motors are only on or off, so GBA DS pulses them: the higher the strength, the more of the time the motor runs.
 - **Button layout and Sun in the pause menu** (its Controls page): the games with a second button layout (Tony Hawk's Pro Skater 2 and 3's four buttons, Super Mario Advance 2's SNES layout) and the Boktai games' sun sensor can now be set without a touchscreen. Before, they were only in the quick bar, which needs touch. Both are for this game only, as in the quick bar.
 - **No hotkey for the quick bar on muOS** (Menu + X was it): the quick bar is worked by touch, and what muOS devices need from it is in the pause menu. Settings > Controls > Hotkeys can give it one again. Set on the first run of this version, unless you had already changed that hotkey.
 - The pause menu and Settings fill the whole screen, as upstream does on one display, and the game list shows the selected game in a strip above the list.
 - The Hotkeys screen calls muOS's MENU button "Menu", as the controls card does, instead of "Home".
 - The muOS build reports its version as 1.7+muos, and its file is `gba-ds-external-core-v1.7+muos.muxapp`.
+
+### Fixes
+- **Settings > Controls > Hotkeys showed "Hotkey button" twice more at the bottom of the list, and Previous / Next save slot were missing from it.** Both save slot hotkeys are in the list again, and the extra rows are gone.
+- **Rumble strength now changes how strong the rumble feels on muOS.** muOS's motors are only on or off, so 20% to 100% all felt the same and 10% didn't rumble at all. The motor is now pulsed, on for a larger part of the time the higher the strength, and 10% rumbles too.
+- **Menu + R2 switches fast forward on and off from the start**, as these notes said. In the first build of v1.7+muos it only did for players who had *Press R2 to switch* in v1.6+muos; everyone else had to give it a button in Settings > Controls > Hotkeys first. A button you already gave it is kept.
 
 ### Known issues
 - Still untested on a device: Andromeda, sharing save states with RetroArch, the Game Boy core entries.
