@@ -3436,6 +3436,8 @@ static const char* row_disabled(const char* key) {
 	if ((!strcmp(key, "single_layout") || !strcmp(key, "single_size")) && !ui_one_display()) return N_("Only for a single display: this device has two");
 	if (!strcmp(key, "pad_cover") && nViews == 2) return N_("Only for a single display: this device has two");
 	if (!strcmp(key, "single_size") && !strcmp(cfg->singleLayout, "off")) return N_("Choose how to show both screens first");
+	if (!strcmp(key, "single_size") && !strcmp(cfg->singleLayout, "focus")) return N_("Pixel perfect sizes the screens itself");
+	if ((!strcmp(key, "peek_button") || !strcmp(key, "peek_toggle")) && strcmp(cfg->singleLayout, "focus")) return N_("Only with One display set to Both, pixel perfect");
 	if ((!strcmp(key, "auto_rotate") || !strcmp(key, "toggle_button")) && !cfg->toggle) return N_("Turn on the contextual toggle first");
 	if (!strcmp(key, "ff_mute") && !cfg->fastForward) return N_("Turn on fast forward first");
 	return NULL;
@@ -5322,7 +5324,7 @@ static int peek_btn(void) {
 static void peek_set(bool on) {
 	if (on == peeking) return;
 	peeking = on;
-	if (!strcmp(cfg->layout, "focus") && nViews == 1) {
+	if (ui_one_display() && !strcmp(cfg->singleLayout, "focus")) {
 		ui_peek(on);
 		relayout();
 	}
@@ -5404,7 +5406,7 @@ static bool cardOpen;
 static int cardFrames;
 static bool cardFromLibrary; /* (the game came from the game list: Close GBA DS is a step more than Close game) */
 static void draw_card(void) {
-	int s = ui_touch_screen();
+	int s = nScreens == 2 ? game_screen() : 0; /* (over the game's own screen: on one display, the larger part) */
 	SDL_Rect r = screens[s].rect;
 	float px = ui_px(s);
 	const char* home = cfg->homeName[0] ? cfg->homeName : "Home";
@@ -5898,13 +5900,6 @@ static void setting_applied(const Setting* st) {
 		rebuild_textures(); /* (and the subpixels' brightening and the dot matrix with it) */
 	} else if (!strcmp(k, "lcd_ghosting") || !strcmp(k, "gb_ghosting")) {
 		ghostHave = false;
-	} else if (!strcmp(k, "layout")) {
-		relayout();
-		/* (what the second screen does depends on there being one: the HUD
-		 * split, the pinball table's two copies... set up again) */
-		char code[sizeof(sec.subCode)];
-		snprintf(code, sizeof(code), "%s", sec.subCode); /* (ss_switch writes subCode) */
-		ss_switch(romPath, code);
 	} else if (!strcmp(k, "swap") && ui_layout_focus()) {
 		relayout();
 	} else if (!strcmp(k, "swap")) {

@@ -139,7 +139,24 @@ first() { # KEY VALUE: written once, then the menus' to change
 	echo "$1 = $2" >> "$PREFS"
 	log "first run: $1 = $2"
 }
-first layout focus                 # Settings > Screens > Layout
+# settings from v1.6+muos and older, in upstream's terms since v1.7+muos:
+# layout focus / single -> single_layout focus / off (One display), the R2
+# toggle -> Menu + R2 (Fast forward on/off), rumble off -> Rumble strength 0%
+migrate() { # FILE
+	[ -f "$1" ] || return
+	grep -q '^\(layout\|fast_forward_toggle\|rumble\) *=' "$1" || return
+	if grep -q '^fast_forward_toggle *= *1' "$1" && [ "$1" = "$PREFS" ] && ! grep -q '^hotkey_fast_forward_toggle *=' "$DATA/states/hotkeys.cfg" 2>/dev/null; then
+		echo "hotkey_fast_forward_toggle = r2" >> "$DATA/states/hotkeys.cfg"
+	fi
+	sed -i -e 's/^layout *= *focus *$/single_layout = focus/' -e 's/^layout *= *single *$/single_layout = off/' \
+		-e 's/^rumble *= *0 *$/rumble_strength = 0/' -e '/^rumble *=/d' -e '/^fast_forward_toggle *=/d' -e '/^layout *=/d' "$1"
+	log "settings carried over to v1.7's: $1"
+}
+migrate "$PREFS"
+for f in "$DATA"/states/*.cfg; do
+	case "$f" in */prefs.cfg | */library.cfg | */hotkeys.cfg | */update.cfg) ;; *) migrate "$f" ;; esac
+done
+first single_layout focus          # Settings > Screens > One display: Both, pixel perfect
 first hotkey_states slot           # Menu + R1 / L1 save and load the slot Menu + Left / Right picks
 # the second screen's strip has room for more than 1x on these screens
 # (720x240 on 720x720, 1024x256 on 1024x768): Full Width fills it
