@@ -79,7 +79,8 @@ static void load(View_* v, const char* path, const char* count, const char* sele
 		if (e->d_name[0] == '.') continue; /* (., .. and hidden folders) */
 		snprintf(full, sizeof(full), "%s/%s", strcmp(path, "/") ? path : "", e->d_name);
 		if (is_dir(full)) {
-			if (v->n < MAX_DIRS) v->names[v->n++] = strdup(e->d_name);
+			char* name = v->n < MAX_DIRS ? strdup(e->d_name) : NULL;
+			if (name) v->names[v->n++] = name;
 		} else if (count && strstr(e->d_name, count)) {
 			size_t l = strlen(e->d_name);
 			if (l < 4 || strcasecmp(e->d_name + l - 4, ".png")) ++v->counted;
@@ -315,7 +316,7 @@ FolderPick folder_pick(const char* title, const char* start, const char* count, 
 			result = FOLDER_AUTO, finished = true;
 		} else if (act == -10 - BTN_USE) {
 			if (access(v->path, W_OK) != 0) {
-				snprintf(v->note, sizeof(v->note), "GBA DS can't save in this folder: choose another");
+				snprintf(v->note, sizeof(v->note), "%s", tr("GBA DS can't save in this folder: choose another"));
 			} else {
 				snprintf(out, n, "%s", v->path);
 				result = FOLDER_CHOSEN, finished = true;
@@ -323,11 +324,7 @@ FolderPick folder_pick(const char* title, const char* start, const char* count, 
 		}
 
 		ui_clear();
-		for (int s = 0; s < nScreens; ++s) {
-			/* (layout = focus: the larger part only, the second screen's strip plain) */
-			if (ui_layout_focus() && s != ui_touch_screen()) ui_fill(s, (SDL_Rect) { 0, 0, screens[s].rect.w, screens[s].rect.h }, (SDL_Color) { 0, 0, 0, 255 });
-			else draw(s, v, title, showCount, autoLabel);
-		}
+		draw(ui_touch_screen(), v, title, showCount, autoLabel); /* (on the menu's screen only, as Settings is) */
 		ui_present();
 		SDL_Delay(15);
 	}

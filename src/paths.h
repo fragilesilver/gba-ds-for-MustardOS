@@ -65,7 +65,6 @@ void patch_title(const char* file, char* out, size_t size);
 void game_paths_patched(const Config* cfg, GamePaths* o, const PatchChoice* c);
 bool file_exists(const char* path);
 void mkdirs(const char* path);
-bool copy_file(const char* from, const char* to);
 
 /* key = value files (gba-ds.cfg's form): one key's value (the last line
  * with it), and setting one key, the file's other lines kept (header: the
@@ -87,4 +86,5 @@ void data_dir_setup(const char* defDir, const char* record, const char* want, bo
 /* what went wrong, for the game list's header ("" if nothing) */
 const char* data_dir_note(void);
 
+bool copy_file(const char* from, const char* to); /* (whole, or removed: save_backup in game.c) */
 #endif

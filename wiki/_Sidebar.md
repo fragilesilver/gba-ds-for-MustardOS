@@ -5,6 +5,7 @@
 - [[Install on BananaOS]]
 - [[Install on Stock Linux OS]]
 - [[Install on muOS]]
+- [[Install on Armada OS]]
 - [[Install on Android]]
 - [[Launching from Android frontends]]
 - [Play in your browser](https://kyannon.github.io/gba-ds/)
@@ -12,11 +13,14 @@
 **Use**
 - [[Playing]]
 - [[Supported games]]
+- [[Game Boy games]]
 - [[Overlays]]
 - [[Settings]]
 - [[Languages]]
 - [[Troubleshooting]]
 - [[Philosophy]]
+- [[Privacy]]
+- [[Licenses]]
 
 **Develop**
 - [[Adding second-screen compatibility for a game]]

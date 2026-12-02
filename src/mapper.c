@@ -12,7 +12,6 @@
 #endif
 
 static const SDL_Color C_BG = { 14, 14, 26, 255 };
-static const SDL_Color C_ROW = { 22, 22, 38, 255 };
 static const SDL_Color C_TEXT = { 236, 236, 244, 255 };
 static const SDL_Color C_DIM = { 140, 140, 172, 255 };
 static const SDL_Color C_GOLD = { 232, 200, 120, 255 };
@@ -43,6 +42,7 @@ static const Step steps[] = {
 	{ "start", "Start", "", false },
 	{ "guide", N_("Home"), N_("the button that opens GBA DS's menu (Home, Menu or Function)"), false },
 	{ "leftstick", "L3", N_("press the left stick in"), false },
+	{ "rightstick", "R3", N_("press the right stick in"), false },
 	{ "lefty", N_("Left stick: up"), N_("push the left stick up"), true },
 	{ "leftx", N_("Left stick: left"), N_("push the left stick left"), true },
 };
@@ -437,11 +437,7 @@ void mapper_run(const Config* cfg) {
 		}
 
 		ui_clear();
-		for (int s = 0; s < nScreens; ++s) {
-			/* (layout = focus: the larger part only, the second screen's strip plain) */
-			if (ui_layout_focus() && s != ui_touch_screen()) ui_fill(s, (SDL_Rect) { 0, 0, screens[s].rect.w, screens[s].rect.h }, C_BG);
-			else draw(s, &v, touch);
-		}
+		draw(ui_touch_screen(), &v, touch); /* (on the menu's screen only, as Settings is) */
 		ui_present();
 		SDL_Delay(15);
 	}
