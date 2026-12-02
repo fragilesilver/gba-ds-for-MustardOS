@@ -187,6 +187,11 @@ if ! grep -q '^hotkey_quick_menu *=' "$HOTKEYS" 2>/dev/null; then
 	echo "hotkey_quick_menu = none" >> "$HOTKEYS"
 	log "first run: hotkey_quick_menu = none"
 fi
+# fast forward on / off: Menu + R2 (R2 alone still holds it), unless set already
+if ! grep -q '^hotkey_fast_forward_toggle *=' "$HOTKEYS" 2>/dev/null; then
+	echo "hotkey_fast_forward_toggle = r2" >> "$HOTKEYS"
+	log "first run: hotkey_fast_forward_toggle = r2"
+fi
 
 # --- a GBA BIOS: muOS's own (MUOS/bios/gba_bios.bin), copied to where GBA DS
 # looks for one (its data folder's bios/), for Settings > System > GBA BIOS.

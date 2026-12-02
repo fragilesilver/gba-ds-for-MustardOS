@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.7+muos.2: GBA DS External Core for muOS (not yet released)
+
+### Fixes
+- **Settings > Controls > Hotkeys showed "Hotkey button" twice more at the bottom of the list, and Previous / Next save slot were missing from it.** Both save slot hotkeys are in the list again, and the extra rows are gone.
+- **Rumble strength now changes how strong the rumble feels on muOS.** muOS's motors are only on or off, so 20% to 100% all felt the same and 10% didn't rumble at all. The motor is now pulsed, on for a larger part of the time the higher the strength, and 10% rumbles too.
+- **Menu + R2 switches fast forward on and off from the start**, as v1.7+muos's notes said. Before, it only did for players who had *Press R2 to switch* in v1.6+muos; everyone else had to give it a button in Settings > Controls > Hotkeys first. A button you already gave it is kept.
+
 ## v1.7+muos: GBA DS External Core for muOS (2026-12-02)
 
 Upstream GBA DS v1.7 (its sections below, from v1.6.1) with muOS support. Since v1.6+muos:

@@ -846,7 +846,7 @@ release zip, which replaces the main install.
   whole display and draw_game draws the map there; the map capture keeps
   running). muos-play.sh also sets GBADS_RUMBLE="FILE|ON|OFF" (muOS's
   board/rumble, values as its RUMBLE(); ui.c `rumble_file`, a backend of upstream's
-  `rumble_send`: on from level 0.2, off by a timer when requests stop), `--home-name=Menu`, first-run
+  `rumble_send`: the on/off motor pulsed by a thread of its own, on for 20-100% of every 50 ms by level, off when requests run out), `--home-name=Menu`, first-run
   `hotkey_states = slot`, `toggle_button = off`, `hotkey_quick_menu = none` (in hotkeys.cfg) and `map_scale = fit` on 720x720 / 1024x768,
   `--retroarch-cfg` (muOS's), save states shared once (`state_folder = retroarch` in
   library.cfg, GBA DS's own slot/auto states copied to RetroArch's folder where it has

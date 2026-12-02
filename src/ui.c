@@ -501,10 +501,14 @@ static void rumble_haptic_open(void) {
 }
 
 /* This fork (muOS): a motor that is a file, GBADS_RUMBLE="FILE|ON|OFF" (muos-play.sh,
- * from the device's board/rumble and what muOS's own RUMBLE writes there). It is on
- * or off: on from a fifth of the strength-scaled level, and off again when a request
- * runs out with nothing after it (a timer, so a pulse in a menu stops too). */
-static SDL_atomic_t rumbleFileSeq;
+ * from the device's board/rumble and what muOS's own RUMBLE writes there). Those motors
+ * are only on or off, so the strength is given by pulsing it: on for part of every
+ * 50 ms (a fifth of it at the least, so a low strength is still felt; all of it at 100%),
+ * on a thread of its own. A request runs out by itself if nothing follows it, so the
+ * motor stops in a menu too. */
+static SDL_atomic_t rumbleFileLevel;  /* 0..1000 */
+static SDL_atomic_t rumbleFileUntil;  /* SDL_GetTicks() when the last request runs out */
+static SDL_sem* rumbleFileWake;
 static void rumble_file_write(bool on) {
 	static int last = -1;
 	if ((int) on == last) return;
@@ -515,28 +519,48 @@ static void rumble_file_write(bool on) {
 	if (f) {
 		fputs(on ? onv : offv, f);
 		fclose(f);
-		if (debug) fprintf(stderr, "rumble %s\n", on ? "on" : "off");
 	} else {
 		static bool told;
 		if (!told) told = true, fprintf(stderr, "rumble: can't write %s\n", path);
 	}
 }
-static Uint32 rumble_file_end(Uint32 interval, void* seq) {
-	(void) interval;
-	if (SDL_AtomicGet(&rumbleFileSeq) == (int) (intptr_t) seq) rumble_file_write(false);
+static int rumble_file_thread(void* data) {
+	(void) data;
+	const int period = 50;
+	bool wasOn = false;
+	for (;;) {
+		int level = SDL_AtomicGet(&rumbleFileLevel);
+		bool live = level > 0 && (int) ((Uint32) SDL_AtomicGet(&rumbleFileUntil) - SDL_GetTicks()) > 0;
+		if (live != wasOn && debug) fprintf(stderr, "rumble %s (%d%%)\n", live ? "on" : "off", level / 10);
+		wasOn = live;
+		if (!live) {
+			rumble_file_write(false);
+			SDL_SemWaitTimeout(rumbleFileWake, 200);
+			continue;
+		}
+		int onMs = level >= 1000 ? period : period / 5 + (period - period / 5) * level / 1000;
+		rumble_file_write(true);
+		SDL_Delay((Uint32) onMs);
+		if (onMs < period) {
+			rumble_file_write(false);
+			SDL_Delay((Uint32) (period - onMs));
+		}
+	}
 	return 0;
 }
 static bool rumble_file(float level, Uint32 ms) {
 	const char* spec = getenv("GBADS_RUMBLE");
 	if (!spec || !*spec) return false;
-	bool on = level >= 0.2f;
-	int seq = SDL_AtomicIncRef(&rumbleFileSeq) + 1;
-	rumble_file_write(on);
-	if (on) {
-		static bool timerInit;
-		if (!timerInit) timerInit = SDL_InitSubSystem(SDL_INIT_TIMER) == 0;
-		SDL_AddTimer(ms + 40, rumble_file_end, (void*) (intptr_t) seq);
+	static bool started;
+	if (!started) {
+		started = true;
+		rumbleFileWake = SDL_CreateSemaphore(0);
+		SDL_Thread* t = SDL_CreateThread(rumble_file_thread, "rumble", NULL);
+		if (t) SDL_DetachThread(t);
 	}
+	SDL_AtomicSet(&rumbleFileLevel, (int) (SDL_clamp(level, 0.0f, 1.0f) * 1000.0f + 0.5f));
+	SDL_AtomicSet(&rumbleFileUntil, (int) (SDL_GetTicks() + ms + 40));
+	if (rumbleFileWake && level > 0) SDL_SemPost(rumbleFileWake);
 	return true;
 }
 

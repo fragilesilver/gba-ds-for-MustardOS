@@ -99,9 +99,12 @@ static const SDL_Color C_GOLD = { 232, 200, 120, 255 };
  * and Done sit side by side under it. sel / listen are positions in it (or
  * P_RESET, P_DONE). */
 enum { E_MOD = 0, E_ACT = 1, E_HOLD = 1 + HK_COUNT, N_LIST = 1 + HK_COUNT + HOLD_COUNT };
-static const int listOrder[N_LIST] = { E_MOD, E_ACT + HK_QUIT, E_ACT + HK_GAME, E_ACT + HK_SAVE, E_ACT + HK_LOAD, E_ACT + HK_BAR,
+static const int listOrder[] = { E_MOD, E_ACT + HK_QUIT, E_ACT + HK_GAME, E_ACT + HK_SAVE, E_ACT + HK_LOAD, E_ACT + HK_BAR,
 	                                   E_ACT + HK_SWAP, E_ACT + HK_SHADER, E_ACT + HK_TOGGLE, E_HOLD + HOLD_REWIND,
-	                                   E_ACT + HK_REWIND_TOGGLE, E_HOLD + HOLD_FF, E_ACT + HK_FF_TOGGLE };
+	                                   E_ACT + HK_REWIND_TOGGLE, E_HOLD + HOLD_FF, E_ACT + HK_FF_TOGGLE,
+	                                   E_ACT + HK_SLOT_PREV, E_ACT + HK_SLOT_NEXT };
+/* (every entry exactly once: a place left out would be 0, a second "Hotkey button") */
+_Static_assert(sizeof(listOrder) / sizeof(listOrder[0]) == N_LIST, "listOrder must list every entry");
 enum { P_RESET = N_LIST, P_DONE, N_POS };
 #define LIST_VIS 8 /* rows shown at once */
 
