@@ -1,6 +1,6 @@
 # Changelog
 
-## v1.7+muos.2: GBA DS External Core for muOS (not yet released)
+## v1.7+muos.2: GBA DS External Core for muOS (2026-12-02)
 
 ### Fixes
 - **Settings > Controls > Hotkeys showed "Hotkey button" twice more at the bottom of the list, and Previous / Next save slot were missing from it.** Both save slot hotkeys are in the list again, and the extra rows are gone.
