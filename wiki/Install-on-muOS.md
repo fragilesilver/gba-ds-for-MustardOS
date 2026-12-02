@@ -2,7 +2,7 @@
 
 ## One screen, two pictures
 
-These handhelds have one screen, so GBA DS splits it (Settings → Screens → **Layout: Game and second screen**, set the first time it runs): the game gets two thirds, pixel perfect, and the second screen (the game's map, or what it shows for that game) the rest. Which way it splits is whichever gives the game the bigger picture:
+These handhelds have one screen, so GBA DS splits it (Settings → Screens → **One display: Both, pixel perfect**, set the first time it runs): the game gets two thirds, pixel perfect, and the second screen (the game's map, or what it shows for that game) the rest. Which way it splits is whichever gives the game the bigger picture:
 
 | Screen | The game | The second screen |
 |---|---|---|
@@ -16,24 +16,24 @@ These handhelds have one screen, so GBA DS splits it (Settings → Screens → *
 - The game list and the pause menu open on the larger part; the game's logo and resume picture go in the smaller one.
 - Games without second-screen support, or with Second screen off, get the whole screen.
 - **Peek at the second screen** (Settings → Screens; off at first): choose X, Y or L3, and while you hold it the map fills the screen at twice the size; let go and the game is back. The game doesn't get that button.
-- **Layout: Game only** gives every game the whole screen, as GBA DS does on any single screen: HOME + D-pad up then shows the map in the game's place. Layout can be set for one game too (the pause menu's Screens page, This game).
+- **One display: Game only** gives every game the whole screen, as GBA DS does on any single screen: HOME + D-pad up then shows the map in the game's place. Upstream's other choices (*Both, automatic*, *Side by side*, *Stacked*, with **Second screen size**) work too, but don't keep the game pixel perfect.
 
 ## Install
 
 1. Download `gba-ds-external-core-v…+muos.muxapp` and copy it to the `ARCHIVE` folder at the root of the SD card.
 2. On the device, open muOS's **Archive Manager** and install it. It goes into `MUOS/application/GBA DS`.
-3. Open **Applications → GBA DS** once. This adds **GBA DS - External Core** to muOS's Game Boy Advance cores, and the game list opens: you can play from here.
+3. Open **Applications → GBA DS** once. This adds **GBA DS - External Core** to muOS's Game Boy Advance, Game Boy and Game Boy Color cores, and the game list opens: you can play from here.
 4. To start games from muOS's own lists: highlight your GBA folder (or a single game), open **Core Assignment**, and choose **GBA DS - External Core** for the folder or that game. Closing a game (the pause menu's Close GBA DS, or muOS's quit) goes back to muOS.
 
 Opening the app again puts the core back if a muOS update took it away. On Andromeda the core goes into your copy of muOS's core list (`MUOS/info/manifest/core.json`); on Supernova into your copy of the Game Boy Advance definition (`MUOS/info/manifest/core/Nintendo/Nintendo Game Boy Advance.json`). A copy GBA DS made is made again from muOS's own each time, so muOS's later changes still arrive; one you made yourself is kept, with the core added.
 
 ## How it fits in
 
-- **Fast forward:** hold R2, or set Settings → Speed and sound → Fast forward button to *Press R2 to switch* to switch it on with one press and off with the next (a small "FF" in the corner shows it's on).
+- **Fast forward:** hold R2, or press Menu + R2 to switch it on and off (Settings → Controls → Hotkeys; a small "FF" in the corner shows it's on).
 - **First start:** a card shows the buttons and hotkeys. muOS's MENU button is the hotkey button; Menu + Left / Right picks the save slot, and Menu + R1 / L1 save to and load from it.
 - **Turn the second screen:** with Settings → Second screen → Contextual toggle on, Menu + A turns the second screen's pages (a unit's, the party's) or switches between its views (the map and the status), in the games that have them. The on-screen key is off on muOS.
 - **No touchscreen needed:** the quick bar (Menu + X on a touchscreen device) has no hotkey on muOS; what it holds that muOS devices need is in the pause menu: **Button layout** on the Controls page for the games with a second one (Tony Hawk's Pro Skater 2 and 3, Super Mario Advance 2), and **Sun** there for the Boktai games.
-- **Rumble and tilt:** Drill Dozer and WarioWare: Twisted! run the device's motor; Kirby Tilt 'n' Tumble, Yoshi Topsy-Turvy and WarioWare: Twisted! take tilting and turning from the left stick (Settings → Controls).
+- **Rumble and tilt:** Drill Dozer and WarioWare: Twisted! run the device's motor (Settings → Controls → Rumble strength; 0% is off, and muOS's motors are on or off, so it runs from 20% up); Kirby Tilt 'n' Tumble, Yoshi Topsy-Turvy and WarioWare: Twisted! take tilting and turning from the left stick (Settings → Controls).
 - **Sleep:** muOS asks only RetroArch to save before the device sleeps. Settings → Games → Save while playing keeps GBA DS's resume point current every few minutes instead, and Save backups keeps the last 3 versions of each battery save.
 - **Speed:** muOS's Governor option for the content (or the folder) applies to GBA DS as to any core; *performance* gives it the most headroom. If the game still can't keep full speed, GBA DS refreshes the map less often and says so. GBA DS's own Settings → Speed and sound → Performance is best left at *Let the System Decide* on muOS.
 - **Buttons:** GBA A is the right face button and B the bottom one, whichever controller layout muOS is set to (Retro or Modern); MENU is HOME. If a button is wrong on your device, Settings → Controls → Map Buttons maps them.
@@ -42,8 +42,8 @@ Opening the app again puts the core back if a muOS update took it away. On Andro
 
 | | |
 |---|---|
-| Games (the app's list) | every Game Boy Advance folder in `ROMS` on either card (`GBA`, `Nintendo Game Boy Advance`, `Game Boy Advance`, `GBA Hacks`...) |
-| Battery saves (`.srm`) | `MUOS/save/file/mGBA`: the same file RetroArch's mGBA core uses, so a game goes on from where you left it in either |
+| Games (the app's list) | every Game Boy Advance, Game Boy and Game Boy Color folder in `ROMS` on either card (`GBA`, `Nintendo Game Boy Advance`, `GBA Hacks`, `GB`, `GBC`, `Nintendo Game Boy`...) |
+| Battery saves (`.srm`) | `MUOS/save/file/mGBA`: the same file RetroArch's mGBA core uses, so a game goes on from where you left it in either. Game Boy and Game Boy Color saves too: muOS plays those with Gambatte unless set otherwise, so a Gambatte save is copied over the first time GBA DS has none of that name (set those folders' RetroArch core to mGBA to share them both ways) |
 | Screenshots | `MUOS/screenshot` |
 | Cheats | `MUOS/application/GBA DS/cheats`, and muOS's RetroArch cheats |
 | Save states (slots 0-9 and the resume point) | `MUOS/save/state/mGBA`: RetroArch's mGBA core's own, so a state saved in either loads in the other. Set on the first run of v1.6+muos: states GBA DS kept before are copied there (where RetroArch has none of that name) and stay in `states/`; Settings → System → Save States switches back to GBA DS's own |

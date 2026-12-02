@@ -824,7 +824,8 @@ release zip, which replaces the main install.
   a `.muxapp` (a zip muOS's Archive Manager unpacks into `MUOS/application`).
   `dist/muos/`: `mux_launch.sh` (the app; runs `core.sh install` each time),
   `core.sh` (adds `"gba ds - external core": {core ext-gbads, launcher
-  gbads.sh}` to the system's `external` group: Andromeda's one `core.json`,
+  gbads.sh}` to the `external` group of Game Boy Advance, Game Boy and Game Boy Color
+  (`for_systems`; a written-file marker per system): Andromeda's one `core.json`,
   the user's copy in `/run/muos/storage/info/manifest/` winning over
   `/opt/muos/share/info/manifest/`; Supernova's `core/<Namespace>/<System>.json`,
   user > coresync > bundled, per system; a user file it wrote is remade from
@@ -833,24 +834,26 @@ release zip, which replaces the main install.
   resolves `ext-` + launcher; called as NAME CORE ROM) and `muos-play.sh`
   (POSIX sh: muOS may have no bash; ROM folders, saves shared with
   RetroArch's mGBA folder, the controller line from muOS's `retro.txt` with
-  a/b swapped so the face buttons are by position, `layout = focus` on the
-  first run, `foreground_process` so muOS's quit TERMs it). The UI side is
-  `layout = focus` (ui.c `layout_screens`: one display split 2/3 : 1/3 along
-  the axis with the larger integer game scale; the big part follows `swap`;
-  menus on it, `ui_touch_screen`; `ui_focus_alone` gives unsupported games
-  the whole display) and the Layout row (`ui_one_display`). Peek (`peek_button`,
+  a/b swapped so the face buttons are by position, `single_layout = focus` on the
+  first run (and v1.6+muos's `layout` / `fast_forward_toggle` / `rumble` lines carried over to
+  `single_layout` / `hotkey_fast_forward_toggle = r2` / `rumble_strength`), `foreground_process` so muOS's quit TERMs it). The UI side is
+  upstream's One display (`single_layout`) with this fork's choice `focus`, *Both, pixel perfect*
+  (ui.c `layout_screens`, in the one-display branch, for the game face only: the display split
+  2/3 : 1/3 along the axis with the larger integer game scale; the big part follows `swap`;
+  `ui_focus_alone` gives unsupported games the whole display; menus and the game list use
+  upstream's faces; the controls card goes on `game_screen()`). Peek (`peek_button`,
   `peek_toggle`: game.c `peek_set`, ui.c `ui_peek` makes the game's part the
   whole display and draw_game draws the map there; the map capture keeps
   running). muos-play.sh also sets GBADS_RUMBLE="FILE|ON|OFF" (muOS's
-  board/rumble, values as its RUMBLE()), `--home-name=Menu`, first-run
+  board/rumble, values as its RUMBLE(); ui.c `rumble_file`, a backend of upstream's
+  `rumble_send`: on from level 0.2, off by a timer when requests stop), `--home-name=Menu`, first-run
   `hotkey_states = slot`, `toggle_button = off`, `hotkey_quick_menu = none` (in hotkeys.cfg) and `map_scale = fit` on 720x720 / 1024x768,
   `--retroarch-cfg` (muOS's), save states shared once (`state_folder = retroarch` in
   library.cfg, GBA DS's own slot/auto states copied to RetroArch's folder where it has
   none, marker `states/muos-states-shared`), and MUOS/bios/gba_bios.bin copied to
   `<data>/bios/` (gba_bios stays off).
-  Shared QoL from this work: rumble (mGBA's mRumbleIntegrator -> ui_rumble,
-  sysfs or SDL controller rumble) and tilt/gyro from the left stick
-  (`emu_set_sensors`, live core only; Game Boy Player rumble not emulated),
+  Shared QoL from this work: tilt/gyro from the left stick (`emu_set_sensors(&emu, NULL, &tilt)`:
+  NULL keeps upstream's own rumble peripheral),
   `autosave_minutes`, `save_backups` (`<state_dir>/save-backups`),
   `battery_warn`, the controls card (`controls_card`; not with an input
   script unless GBADS_CARD), slot hotkeys (HK_SLOT_PREV/NEXT), the map's

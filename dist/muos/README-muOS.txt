@@ -13,15 +13,16 @@ Install
 2. On the device, open muOS's Archive Manager, choose the archive and
    install it. It goes into MUOS/application/GBA DS.
 3. Open Applications > GBA DS once. This adds "GBA DS - External Core" to
-   muOS's Game Boy Advance cores (and puts it back after a muOS update takes
-   it away). The game list opens: you can play from here too.
-4. To start games from muOS's own Game Boy Advance list: highlight the GBA
+   muOS's Game Boy Advance, Game Boy and Game Boy Color cores (and puts it
+   back after a muOS update takes it away). The game list opens: you can play from here too.
+4. To start games from muOS's own lists: highlight the GBA (or GB / GBC)
    folder (or one game), open Core Assignment, and choose
    "GBA DS - External Core" (for the folder, or just that game).
 
 Your games
 ----------
-- The game list shows every Game Boy Advance folder in ROMS on either card
+- The game list shows every Game Boy Advance, Game Boy and Game Boy Color
+  folder in ROMS on either card
   (GBA, "Nintendo Game Boy Advance", ...).
 - Battery saves are shared with RetroArch's mGBA core
   (MUOS/save/file/mGBA/<game>.srm): a game goes on from the same save in
@@ -38,12 +39,13 @@ Your games
 Controls
 --------
 - MENU: GBA DS's menu (save and load states, settings, close the game).
-- R2: fast forward (hold, or press to switch it on and off: Settings >
-  Speed and sound > Fast forward button).
+- R2: fast forward while held; MENU + R2 switches it on and off (Settings >
+  Controls > Hotkeys).
 - Peek: Settings > Screens > Peek at the second screen picks X, Y or L3;
   hold it and the map fills the screen, let go and the game is back.
 - MENU + Left / Right: pick the save slot; MENU + R1 / L1: save / load it.
-- Rumble (Drill Dozer, WarioWare: Twisted!) and tilt from the left stick
+- Rumble (Drill Dozer, WarioWare: Twisted!; Settings > Controls > Rumble
+  strength, 0% for off) and tilt from the left stick
   (Kirby Tilt 'n' Tumble, Yoshi Topsy-Turvy): Settings > Controls.
 - Settings > Games: Save while playing (every few minutes, for sleep),
   Save backups (last 3 versions of each save), Low battery warning.
@@ -61,10 +63,14 @@ Controls
 
 The screen
 ----------
-Settings > Screens > Layout (or the pause menu's Screens page, for one game):
-- Game and second screen (set on the first run): the split described above.
+Settings > Screens > One display (or the pause menu's Screens page):
+- Both, pixel perfect (set on the first run): the split described above.
 - Game only: the whole screen for the game; MENU + Up shows the map instead.
-Games without second-screen support always get the whole screen.
+- Both, automatic / Side by side / Stacked: upstream's own splits, the second
+  screen half, 40% or 30% of the screen (Second screen size); the game isn't
+  kept pixel perfect.
+Games without second-screen support (and Game Boy games) get the whole screen
+with Both, pixel perfect.
 
 Remove
 ------

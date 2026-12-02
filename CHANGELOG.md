@@ -1,40 +1,28 @@
 # Changelog
 
-## v1.6+muos.2: GBA DS External Core for muOS (not yet released)
+## v1.7+muos: GBA DS External Core for muOS (2026-12-02)
 
-### Menus and interface
+Upstream GBA DS v1.7 (its sections below, from v1.6.1) with muOS support. Since v1.6+muos:
+
+### From upstream
+- **Game Boy and Game Boy Color games** play too, and **GBA DS - External Core is now offered for muOS's Game Boy and Game Boy Color folders** as well (Core Assignment). Their battery saves go to RetroArch's mGBA folder like the Game Boy Advance ones; a save muOS's default Game Boy core (Gambatte) made is copied there the first time GBA DS has none of that name. They have no second screen: they get the whole screen.
+- New games with a second screen: Mega Man Battle Network 3 and 4, MOTHER 1+2, Car Battler Joe, Pokémon Mystery Dungeon: Red Rescue Team, Mario Pinball Land, DK: King of Swing and more; Metroid Fusion's pause screen's other page.
+- The game list can be sorted (A to Z, or recently played) and favourites pinned to the top; widescreen patches; cheats downloaded from libretro; R3 as a hotkey; Mute while fast forwarding (on at first); upscaling filters; and the fixes listed below.
+
+### Changed on muOS
+- **One display** (Settings > Screens) is upstream's setting now, with this fork's split as its choice **Both, pixel perfect** (the game at a whole-number size, 2x on a 640x480 screen, and the map in the rest). It replaces the Layout row; your choice carries over (Game and second screen becomes Both, pixel perfect, Game only becomes Game only). Upstream's other choices (side by side, stacked, a second screen of half, 40% or 30%) are there too, though they don't keep the game pixel perfect.
+- **Fast forward** works as upstream's now: hold R2, and **Menu + R2** switches it on and off (set in Settings > Controls > Hotkeys). It replaces the Fast forward button setting; if you had *Press R2 to switch*, Menu + R2 is set for you. The small "FF" sign still shows while it's switched on.
+- **Rumble** is upstream's **Rumble strength** (Settings > Controls; 0% turns it off, and it buzzes once when you change it), still driving muOS's own motor. It replaces the Rumble on / off row; Off carries over as 0%. muOS's motors are on or off, so it runs from 20% up.
 - **Button layout and Sun in the pause menu** (its Controls page): the games with a second button layout (Tony Hawk's Pro Skater 2 and 3's four buttons, Super Mario Advance 2's SNES layout) and the Boktai games' sun sensor can now be set without a touchscreen. Before, they were only in the quick bar, which needs touch. Both are for this game only, as in the quick bar.
 - **No hotkey for the quick bar on muOS** (Menu + X was it): the quick bar is worked by touch, and what muOS devices need from it is in the pause menu. Settings > Controls > Hotkeys can give it one again. Set on the first run of this version, unless you had already changed that hotkey.
+- The pause menu and Settings fill the whole screen, as upstream does on one display, and the game list shows the selected game in a strip above the list.
 - The Hotkeys screen calls muOS's MENU button "Menu", as the controls card does, instead of "Home".
+- The muOS build reports its version as 1.7+muos, and its file is `gba-ds-external-core-v1.7+muos.muxapp`.
 
-## v1.6+muos: GBA DS External Core for muOS (2026-11-24)
+### Known issues
+- Still untested on a device: Andromeda, sharing save states with RetroArch, the Game Boy core entries.
+- Game Boy and Game Boy Color saves are shared with RetroArch's mGBA core, not Gambatte: set those folders' RetroArch core to mGBA to go back and forth.
 
-Upstream GBA DS v1.6 (below) with muOS support and these additions.
-
-### New
-- **muOS (MustardOS 2606 Andromeda and 2612 Supernova):** GBA DS External Core, a `.muxapp` for muOS's Archive Manager. It installs the app GBA DS (Applications), which opens the game list and adds **GBA DS - External Core** to muOS's Game Boy Advance cores, so games start from muOS's own lists once it's chosen in Core Assignment (and close back to muOS). Battery saves are shared with RetroArch's mGBA core, screenshots go to muOS's folder, RetroArch's cheats and RetroAchievements account are used, and the buttons work by position whichever controller layout muOS is set to. Tried on muOS 2612 Supernova (Core Assignment, the buttons); 2606 Andromeda is checked against muOS's own scripts but hasn't been tried on a device yet. See the [Install on muOS](https://github.com/fragilesilver/gba-ds-for-MustardOS/blob/main/wiki/Install-on-muOS.md) page.
-
-### Menus and interface
-- **Layout for one screen** (Settings > Screens, and the pause menu's Screens page; only on a device with one screen): *Game and second screen* splits the screen, the game in two thirds of it, pixel perfect, and the second screen in the rest (on 640x480: the game at 2x on top, the map at 1x below), across whichever side gives the game the bigger picture. Swap Screens moves the game and keeps the larger part its own; the game list and the pause menu open on the larger part. Games without second-screen support get the whole screen. *Game only* is the single screen as before (HOME + D-pad up shows the map). It can also be set for one game. muOS starts with *Game and second screen*.
-- On a narrow second screen (taller than wide), the game list's preview puts the game's logo and notes under GBA DS's logo instead of beside it.
-- "Swipe up for quick menu" isn't shown on a device without a touchscreen.
-- **Peek at the second screen** (Settings > Screens, one screen only; off at first): pick X, Y or L3, and while it's held the map fills the screen, at twice the size on a 640x480 screen; let go and the game is back. The game doesn't get that button.
-- **Fast forward button** (Settings > Speed and sound, and the pause menu): *Hold R2* as before, or *Press R2 to switch*, where one press starts fast-forward and the next stops it ("Fast forward on / off" says which). While it's switched on, a small "FF" sign sits in the game screen's top right corner instead of the "Fast forwarding..." box over the second screen.
-- **Save while playing** (Settings > Games; off at first): the game's resume point (the one Auto-load starts from) is kept current every 2, 5 or 10 minutes, so a battery that runs out while the device sleeps doesn't lose your progress. muOS asks only RetroArch to save before it sleeps.
-- **Save backups** (Settings > Games, on): the last 3 versions of each game's battery save are kept in `states/save-backups`, from before each time you play it (a session that didn't change the save adds none).
-- **Low battery warning** (Settings > Games): a notice when the battery drops to 5, 10 (the default), 15, 20, 25 or 30%, and again at 5%; Off turns it off.
-- **Controls card**: the first time a game starts, a card shows the buttons and hotkeys as they're set (the menu, swapping screens, saving and loading, the save slot, closing, peek, fast forward, rewind); any button goes on. Settings > Games > Controls card shows it again at the next game.
-- **Save slot hotkeys**: Hotkey + Left / Right picks the save slot (the notice says which, and when it was saved), and with Settings > Controls > Save and load hotkeys on *Current slot*, Hotkey + R1 / L1 save to and load from it (*Quick state* keeps the quick state, as before). Both hotkeys can be changed in Settings > Controls > Hotkeys.
-- **Peek button** (Settings > Screens): *Hold*, or *Press to switch*: one press shows the second screen, the next goes back.
-- **Rumble** (Settings > Controls, on): games whose cartridge had a motor, Drill Dozer and WarioWare: Twisted!, make the device's motor run. Pokémon Pinball: Ruby & Sapphire's rumble went through the GameCube's Game Boy Player and isn't emulated.
-- **Tilt and turn** (Settings > Controls, Left stick): games with a motion sensor, Kirby Tilt 'n' Tumble and Yoshi Topsy-Turvy (tilting) and WarioWare: Twisted! (turning), take it from the left stick. Devices without a stick can't play them.
-- **The map refreshes less often when the device can't keep up**: if the game runs below 95% speed for 3 seconds (not fast-forwarding or rewinding), the map is refreshed half as often, then a third as often, for the rest of that session, with a notice. The game's speed comes first.
-- In the split layout, the Hotkeys, Map Buttons and folder screens use the larger part only (they were drawn in the strip too), and the Hotkeys and folder screens fit it (Reset and Done were cut off).
-- **Save states shared with RetroArch's mGBA core** (muOS): slots 0-9 and the resume point are RetroArch's own files in its state folder (`MUOS/save/state/mGBA`), so a state saved in either loads in the other, as the battery saves already did. This is set once, on the first run of this version; states GBA DS kept of its own are copied there first (where RetroArch has none of the same name), and stay in GBA DS's `states` folder for when Settings > System > Save States switches back. The quick state stays GBA DS's. Not tried with RetroArch on a device yet.
-- **GBA BIOS from muOS** (muOS): muOS's `MUOS/bios/gba_bios.bin`, if you have it, is copied to where Settings > System > GBA BIOS looks for it. That setting is still off until you switch it on.
-- **Turn the second screen** (upstream's Contextual toggle, Settings > Second screen): on muOS it's Menu + A; the controls card lists it when it's on, in games that have something to turn. The on-screen key is off on muOS (it needs a touchscreen).
-- On a device without a touchscreen, the notice at the start of a game says "Press Menu for the menu" instead of "Tap the screen or press HOME".
-- The muOS build reports its version as 1.6+muos, and its file is `gba-ds-external-core-v1.6+muos.muxapp`.
 ## v1.7 (2026-11-29)
 
 ### New games
@@ -232,6 +220,35 @@ Upstream GBA DS v1.6 (below) with muOS support and these additions.
 
 ### Menus and interface
 - **Rumble** (issue #83). Games that use the cartridge's rumble now rumble the device's own motor (or a connected controller's), with a new **Rumble strength** setting (Settings > Controls, and the pause menu's Controls tab; 100% by default, 0% turns it off, and it buzzes once when you change it). That covers Drill Dozer, WarioWare: Twisted and romhacks with a rumble patch that uses the cartridge's rumble (the Pokémon Pinball: Ruby & Sapphire rumble patch has been tried on the RG DS Plus). Known: Game Boy Player rumble (Mario & Luigi: Superstar Saga, Pokémon Pinball: Ruby & Sapphire and Super Mario Advance 4, without a patch) doesn't work yet; there is no rumble while rewinding or fast-forwarding.
+
+## v1.6+muos: GBA DS External Core for muOS (2026-11-24)
+
+Upstream GBA DS v1.6 (below) with muOS support and these additions.
+
+### New
+- **muOS (MustardOS 2606 Andromeda and 2612 Supernova):** GBA DS External Core, a `.muxapp` for muOS's Archive Manager. It installs the app GBA DS (Applications), which opens the game list and adds **GBA DS - External Core** to muOS's Game Boy Advance cores, so games start from muOS's own lists once it's chosen in Core Assignment (and close back to muOS). Battery saves are shared with RetroArch's mGBA core, screenshots go to muOS's folder, RetroArch's cheats and RetroAchievements account are used, and the buttons work by position whichever controller layout muOS is set to. Tried on muOS 2612 Supernova (Core Assignment, the buttons); 2606 Andromeda is checked against muOS's own scripts but hasn't been tried on a device yet. See the [Install on muOS](https://github.com/fragilesilver/gba-ds-for-MustardOS/blob/main/wiki/Install-on-muOS.md) page.
+
+### Menus and interface
+- **Layout for one screen** (Settings > Screens, and the pause menu's Screens page; only on a device with one screen): *Game and second screen* splits the screen, the game in two thirds of it, pixel perfect, and the second screen in the rest (on 640x480: the game at 2x on top, the map at 1x below), across whichever side gives the game the bigger picture. Swap Screens moves the game and keeps the larger part its own; the game list and the pause menu open on the larger part. Games without second-screen support get the whole screen. *Game only* is the single screen as before (HOME + D-pad up shows the map). It can also be set for one game. muOS starts with *Game and second screen*.
+- On a narrow second screen (taller than wide), the game list's preview puts the game's logo and notes under GBA DS's logo instead of beside it.
+- "Swipe up for quick menu" isn't shown on a device without a touchscreen.
+- **Peek at the second screen** (Settings > Screens, one screen only; off at first): pick X, Y or L3, and while it's held the map fills the screen, at twice the size on a 640x480 screen; let go and the game is back. The game doesn't get that button.
+- **Fast forward button** (Settings > Speed and sound, and the pause menu): *Hold R2* as before, or *Press R2 to switch*, where one press starts fast-forward and the next stops it ("Fast forward on / off" says which). While it's switched on, a small "FF" sign sits in the game screen's top right corner instead of the "Fast forwarding..." box over the second screen.
+- **Save while playing** (Settings > Games; off at first): the game's resume point (the one Auto-load starts from) is kept current every 2, 5 or 10 minutes, so a battery that runs out while the device sleeps doesn't lose your progress. muOS asks only RetroArch to save before it sleeps.
+- **Save backups** (Settings > Games, on): the last 3 versions of each game's battery save are kept in `states/save-backups`, from before each time you play it (a session that didn't change the save adds none).
+- **Low battery warning** (Settings > Games): a notice when the battery drops to 5, 10 (the default), 15, 20, 25 or 30%, and again at 5%; Off turns it off.
+- **Controls card**: the first time a game starts, a card shows the buttons and hotkeys as they're set (the menu, swapping screens, saving and loading, the save slot, closing, peek, fast forward, rewind); any button goes on. Settings > Games > Controls card shows it again at the next game.
+- **Save slot hotkeys**: Hotkey + Left / Right picks the save slot (the notice says which, and when it was saved), and with Settings > Controls > Save and load hotkeys on *Current slot*, Hotkey + R1 / L1 save to and load from it (*Quick state* keeps the quick state, as before). Both hotkeys can be changed in Settings > Controls > Hotkeys.
+- **Peek button** (Settings > Screens): *Hold*, or *Press to switch*: one press shows the second screen, the next goes back.
+- **Rumble** (Settings > Controls, on): games whose cartridge had a motor, Drill Dozer and WarioWare: Twisted!, make the device's motor run. Pokémon Pinball: Ruby & Sapphire's rumble went through the GameCube's Game Boy Player and isn't emulated.
+- **Tilt and turn** (Settings > Controls, Left stick): games with a motion sensor, Kirby Tilt 'n' Tumble and Yoshi Topsy-Turvy (tilting) and WarioWare: Twisted! (turning), take it from the left stick. Devices without a stick can't play them.
+- **The map refreshes less often when the device can't keep up**: if the game runs below 95% speed for 3 seconds (not fast-forwarding or rewinding), the map is refreshed half as often, then a third as often, for the rest of that session, with a notice. The game's speed comes first.
+- In the split layout, the Hotkeys, Map Buttons and folder screens use the larger part only (they were drawn in the strip too), and the Hotkeys and folder screens fit it (Reset and Done were cut off).
+- **Save states shared with RetroArch's mGBA core** (muOS): slots 0-9 and the resume point are RetroArch's own files in its state folder (`MUOS/save/state/mGBA`), so a state saved in either loads in the other, as the battery saves already did. This is set once, on the first run of this version; states GBA DS kept of its own are copied there first (where RetroArch has none of the same name), and stay in GBA DS's `states` folder for when Settings > System > Save States switches back. The quick state stays GBA DS's. Not tried with RetroArch on a device yet.
+- **GBA BIOS from muOS** (muOS): muOS's `MUOS/bios/gba_bios.bin`, if you have it, is copied to where Settings > System > GBA BIOS looks for it. That setting is still off until you switch it on.
+- **Turn the second screen** (upstream's Contextual toggle, Settings > Second screen): on muOS it's Menu + A; the controls card lists it when it's on, in games that have something to turn. The on-screen key is off on muOS (it needs a touchscreen).
+- On a device without a touchscreen, the notice at the start of a game says "Press Menu for the menu" instead of "Tap the screen or press HOME".
+- The muOS build reports its version as 1.6+muos, and its file is `gba-ds-external-core-v1.6+muos.muxapp`.
 
 ## v1.6 (2026-11-22)
 

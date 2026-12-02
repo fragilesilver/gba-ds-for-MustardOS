@@ -6,7 +6,8 @@
 # (SETUP_SDL_ENVIRONMENT). POSIX sh: muOS may have no bash.
 #
 # What it sets, for the settings still at their defaults in gba-ds.cfg:
-# - the game list's folders: every Game Boy Advance folder in ROMS on either card
+# - the game list's folders: every Game Boy Advance, Game Boy and Game Boy
+#   Color folder in ROMS on either card
 # - battery saves shared with RetroArch's mGBA core (MUOS/save/file/mGBA/<game>.srm),
 #   so a game goes on from the same save in either
 # - screenshots in MUOS/screenshot, RetroArch's cheat files, and the
@@ -46,7 +47,8 @@ if [ "$(cfgval rom_dir)" = /storage/roms/gba ]; then
 			[ -d "$d" ] || continue
 			n=$(basename "$d" | tr 'A-Z' 'a-z')
 			case "$n" in
-			gba | "game boy advance" | "gameboy advance" | "nintendo game boy advance" | "nintendo gameboy advance" | gbadvance | "gba hacks" | gbahacks)
+			gba | "game boy advance" | "gameboy advance" | "nintendo game boy advance" | "nintendo gameboy advance" | gbadvance | "gba hacks" | gbahacks | \
+			gb | gbc | "game boy" | "gameboy" | "game boy color" | "gameboy color" | "nintendo game boy" | "nintendo gameboy" | "nintendo game boy color" | "nintendo gameboy color")
 				d="${d%/}"
 				case ":$R:" in *":$d:"*) ;; *) R="${R:+$R:}$d" ;; esac
 				;;
@@ -63,6 +65,18 @@ if [ -z "$(cfgval save_dir)" ] && [ -d "$STORE/save/file" ]; then
 	mkdir -p "$STORE/save/file/mGBA" 2>/dev/null
 	add "--save-dir=$STORE/save/file/mGBA"
 	add "--save-ext=srm"
+	# Game Boy and Game Boy Color: muOS plays them with Gambatte unless told
+	# otherwise, which keeps its saves in its own folder. A save Gambatte made
+	# is copied here once, when GBA DS has none of that name (never over one).
+	if [ -d "$STORE/save/file/Gambatte" ]; then
+		n=0
+		for f in "$STORE/save/file/Gambatte"/*.srm; do
+			[ -f "$f" ] || continue
+			[ -e "$STORE/save/file/mGBA/$(basename "$f")" ] && continue
+			cp -p "$f" "$STORE/save/file/mGBA/" && n=$((n + 1))
+		done
+		[ $n -gt 0 ] && log "Game Boy saves: $n copied from Gambatte's folder"
+	fi
 fi
 if [ "$(cfgval screenshot_dir)" = /storage/roms/screenshots ] && [ -d "$STORE/screenshot" ]; then
 	add "--screenshot-dir=$STORE/screenshot"

@@ -1,6 +1,7 @@
 #!/bin/sh
 # GBA DS External Core for muOS (MustardOS): adds "GBA DS - External Core" to
-# the Game Boy Advance cores muOS offers (Core Assignment), or takes it out.
+# the Game Boy Advance, Game Boy and Game Boy Color cores muOS offers (Core
+# Assignment), or takes it out.
 #
 #   core.sh install   (run by the GBA DS app each time it opens: it puts the
 #                      core back after a muOS update took it away)
@@ -26,7 +27,8 @@
 # POSIX sh (muOS's scripts are; there may be no bash). Needs jq (muOS has it).
 
 APP_DIR="$(cd "$(dirname "$0")" && pwd)"
-SYSTEM="Nintendo Game Boy Advance"
+SYSTEMS="Nintendo Game Boy Advance|Nintendo Game Boy|Nintendo Game Boy Color"
+SYSTEM="Nintendo Game Boy Advance" # (the one being worked on: for_systems sets it)
 NAMESPACE="Nintendo"
 CORE_KEY="gba ds - external core"
 R="${GBADS_MUOS_ROOT:-}" # (tests: a copy of muOS's folders)
@@ -34,7 +36,28 @@ LAUNCH_DIR="$R/opt/muos/script/launch"
 LAUNCHER="$LAUNCH_DIR/ext-gbads.sh"
 SHARE_DIR="$R/opt/muos/share"
 STORE_DIR="$R/run/muos/storage"
-WRITTEN="$APP_DIR/states/muos-core-written.json" # the last user file we wrote, to know it's ours
+WRITTEN="$APP_DIR/states/muos-core-written.json" # the last user file we wrote, to know it's ours (Game Boy Advance's, or Andromeda's core.json)
+
+# run FUNCTION for each system, with SYSTEM and WRITTEN set (Supernova: a
+# file per system, so a marker per system: Game Boy Advance's keeps its name)
+for_systems() { # FUNCTION
+	st=0
+	old_ifs=$IFS
+	IFS='|'
+	for SYSTEM in $SYSTEMS; do
+		IFS=$old_ifs
+		case "$SYSTEM" in
+		"Nintendo Game Boy Advance") WRITTEN="$APP_DIR/states/muos-core-written.json" ;;
+		*) WRITTEN="$APP_DIR/states/muos-core-written-$(echo "$SYSTEM" | tr ' ' '-').json" ;;
+		esac
+		"$1" || st=1
+		IFS='|'
+	done
+	IFS=$old_ifs
+	SYSTEM="Nintendo Game Boy Advance"
+	WRITTEN="$APP_DIR/states/muos-core-written.json"
+	return $st
+}
 
 ENTRY='{"name":"GBA DS - External Core","core":"ext-gbads","launcher":"gbads.sh","require":{"arch":["aarch64"]}}'
 
@@ -136,8 +159,9 @@ install_single() {
 		return 1
 	fi
 	tmp="/tmp/gbads-core.$$"
-	jq --indent 4 --arg s "$SYSTEM" --arg k "$CORE_KEY" --argjson e "$ENTRY" \
-		'.[$s].external = ((.[$s].external // {}) + {($k): $e})' "$base" > "$tmp" || { rm -f "$tmp"; return 1; }
+	# (every one of the three systems the list has)
+	jq --indent 4 --arg l "$SYSTEMS" --arg k "$CORE_KEY" --argjson e "$ENTRY" \
+		'reduce ($l | split("|"))[] as $s (.; if has($s) then .[$s].external = ((.[$s].external // {}) + {($k): $e}) else . end)' "$base" > "$tmp" || { rm -f "$tmp"; return 1; }
 	if [ -f "$user" ] && cmp -s "$tmp" "$user"; then
 		rm -f "$tmp"
 	else
@@ -167,7 +191,7 @@ remove_single() {
 		rm -f "$user" && say "removed $user"
 	else
 		tmp="/tmp/gbads-core.$$"
-		jq --indent 4 --arg s "$SYSTEM" --arg k "$CORE_KEY" 'if .[$s].external then .[$s].external |= del(.[$k]) else . end' "$user" > "$tmp" &&
+		jq --indent 4 --arg l "$SYSTEMS" --arg k "$CORE_KEY" 'reduce ($l | split("|"))[] as $s (.; if .[$s].external then .[$s].external |= del(.[$k]) else . end)' "$user" > "$tmp" &&
 			put_file "$tmp" "$user" && say "core taken out of $user"
 		rm -f "$tmp"
 	fi
@@ -178,7 +202,7 @@ install)
 	need_jq
 	install_launcher || exit 1
 	case "$(layout)" in
-	split) install_split ;;
+	split) for_systems install_split ;;
 	single) install_single ;;
 	*) say "not muOS (no core definitions found)"; exit 1 ;;
 	esac
@@ -186,20 +210,27 @@ install)
 remove)
 	need_jq
 	case "$(layout)" in
-	split) remove_split ;;
+	split) for_systems remove_split ;;
 	single) remove_single ;;
 	esac
-	rm -f "$LAUNCHER" "$WRITTEN"
+	rm -f "$LAUNCHER" "$APP_DIR"/states/muos-core-written*.json
 	say "removed (games assigned to it go back to muOS's default core)"
 	;;
 status)
 	echo "muOS core layout: $(layout)"
 	[ -f "$LAUNCHER" ] && echo "launcher: $LAUNCHER" || echo "launcher: not installed"
-	case "$(layout)" in
-	split) f="$(find_system "$STORE_DIR/info/manifest/core")" ;;
-	single) f="$STORE_DIR/info/manifest/core.json" ;;
-	esac
-	if [ -n "$f" ] && [ -f "$f" ] && grep -q '"ext-gbads"' "$f"; then echo "core: in $f"; else echo "core: not listed"; fi
+	status_one() {
+		case "$(layout)" in
+		split) f="$(find_system "$STORE_DIR/info/manifest/core")" ;;
+		single) f="$STORE_DIR/info/manifest/core.json" ;;
+		esac
+		if [ -n "$f" ] && [ -f "$f" ] && jq -e --arg s "$SYSTEM" --arg k "$CORE_KEY" '(.external // .[$s].external // {}) | has($k)' "$f" >/dev/null 2>&1; then
+			echo "$SYSTEM: in $f"
+		else
+			echo "$SYSTEM: not listed"
+		fi
+	}
+	for_systems status_one
 	;;
 *)
 	echo "usage: $0 install | remove | status" >&2
