@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.6+muos.2: GBA DS External Core for muOS (not yet released)
+
+### Menus and interface
+- **Button layout and Sun in the pause menu** (its Controls page): the games with a second button layout (Tony Hawk's Pro Skater 2 and 3's four buttons, Super Mario Advance 2's SNES layout) and the Boktai games' sun sensor can now be set without a touchscreen. Before, they were only in the quick bar, which needs touch. Both are for this game only, as in the quick bar.
+- **No hotkey for the quick bar on muOS** (Menu + X was it): the quick bar is worked by touch, and what muOS devices need from it is in the pause menu. Settings > Controls > Hotkeys can give it one again. Set on the first run of this version, unless you had already changed that hotkey.
+- The Hotkeys screen calls muOS's MENU button "Menu", as the controls card does, instead of "Home".
+
 ## v1.6+muos: GBA DS External Core for muOS (2026-11-24)
 
 Upstream GBA DS v1.6 (below) with muOS support and these additions.

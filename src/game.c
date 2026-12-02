@@ -3799,6 +3799,10 @@ static const char* row_disabled(const char* key) {
 	return NULL;
 }
 
+static int ctl_tiles(void);
+static bool ctl_snes(void);
+static const char* ctl_value(void);
+static int sunLevel;
 static void draw_rows_page(int scr, const MenuGeom* mg) {
 	int cap = mg->cap, rad = mg->rad, n = rowN[curPage];
 	/* the bar */
@@ -3819,6 +3823,26 @@ static void draw_rows_page(int scr, const MenuGeom* mg) {
 		ui_key(scr, r, rad, sel ? KEY_SEL : KEY_PLAIN);
 		const char* key = rowKeys[curPage][i - 1];
 		int cy = r.y + r.h / 2, lc = cap * 9 / 10;
+		if (!strcmp(key, "@ctl") || !strcmp(key, "@sun")) {
+			/* the quick bar's Controls picker and Sun row, for devices without touch: this game's own, always */
+			bool ctl = key[1] == 'c';
+			char val[48];
+			if (ctl) snprintf(val, sizeof(val), "%s", ctl_value());
+			else snprintf(val, sizeof(val), tr("%d of 10"), sunLevel);
+			const char* lab = ctl ? "Button layout" : "Sun";
+			ui_font_text(scr, TF_BOLD, r.x + mg->pad, cy, lc, lab, C_TEXT, -1);
+			int ax = r.x + r.w - mg->pad;
+			ui_font_text(scr, TF_BOLD, ax, cy, cap, "›", sel ? C_TEXT : C_DIS, 1);
+			int vw = ui_font_width(TF_BOLD, lc, val);
+			ui_font_text(scr, TF_BOLD, ax - cap, cy, lc, val, C_GOLD, 1);
+			int bx = ax - cap * 2 - vw;
+			ui_font_text(scr, TF_BOLD, bx, cy, cap, "‹", sel ? C_TEXT : C_DIS, 1);
+			rowBack[i] = (SDL_Rect) { bx - cap * 2, r.y, cap * 3, r.h };
+			if (sel) note = ctl ? (ctl_snes() ? N_("This game only. SNES: the SNES layout in levels (as the quick bar's Controls)") : ctl_tiles() > 2 ? N_("This game only. Four buttons: the four-button layout; Auto: four buttons while you control the character")
+			                                                                                                               : N_("This game only. Four buttons: the four-button layout (as the quick bar's Controls)"))
+			                     : N_("This game only: the sunlight the cartridge's sun sensor sees, from Dark (0) to Full (10)");
+			continue;
+		}
 		if (key[0] == '@') {
 			ui_font_text(scr, TF_BOLD, r.x + mg->pad, cy, lc, "Overlay colors and logo", C_TEXT, -1);
 			ui_font_text(scr, TF_BOLD, r.x + r.w - mg->pad, cy, cap, "›", sel ? C_TEXT : C_DIS, 1);
@@ -3865,7 +3889,7 @@ static void draw_rows_page(int scr, const MenuGeom* mg) {
 			ui_font_text(scr, TF_BOLD, pr.x + tw / 2, cy, tc, txt, (SDL_Color) { 20, 16, 36, 255 }, 0);
 		}
 		if (sel) {
-			const char* ctl = (!strncmp(key, "button_", 7) && ctlProf) ? (ctlProf->controls.snes.bottom ? N_("With SNES picked under Controls in the quick bar, the SNES layout replaces these in levels."): N_("With Four buttons picked under Controls in the quick bar, the four-button layout replaces these.")) : NULL;
+			const char* ctl = (!strncmp(key, "button_", 7) && ctlProf) ? (ctlProf->controls.snes.bottom ? N_("With SNES picked in Button layout (below, or the quick bar's Controls), the SNES layout replaces these in levels."): N_("With Four buttons picked in Button layout (below, or the quick bar's Controls), the four-button layout replaces these.")) : NULL;
 			note = off ? off : has ? N_("This game has its own value. X, or going on past the last choice: same as all games"): ctl ? ctl : st->note;
 		}
 	}
@@ -5700,6 +5724,13 @@ static bool ctl_snes(void) {
 
 static const char* ctl_name(int i) {
 	return i == CTL_FOUR && ctl_snes() ? "snes" : ctlNames[i];
+}
+
+/* the Button layout row's value (the pause menu's Controls page) */
+static const char* ctl_value(void) {
+	if (ctlMode == CTL_GBA) return "GBA";
+	if (ctlMode == CTL_FOUR) return ctl_snes() ? "SNES" : tr("Four buttons");
+	return tr("Auto");
 }
 
 static void ctl_load(void) {
@@ -8305,6 +8336,19 @@ static int step_pos(const Config* c, const Setting* st) {
 static void row_reset(const char* key);
 static void row_change(const char* key, int dir, bool all) {
 	menuNote[0] = 0;
+	if (!strcmp(key, "@ctl")) {
+		int n = ctl_tiles();
+		ctlMode = (ctlMode + dir + n) % n;
+		ctl_save();
+		if (debug) fprintf(stderr, "frame %llu: controls %s (menu)\n", (unsigned long long) frameCount, ctl_name(ctlMode));
+		return;
+	}
+	if (!strcmp(key, "@sun")) {
+		sun_set(sunLevel + dir);
+		sun_save();
+		if (debug) fprintf(stderr, "frame %llu: sun %d (menu)\n", (unsigned long long) frameCount, sunLevel);
+		return;
+	}
 	if (!strcmp(key, "@overlay")) {
 		ovlOpen = true;
 		ovlSel = 0;
@@ -8412,7 +8456,7 @@ static void rows_touch(const Pointer* p) {
 		if (!ignorePointerUp && !rowDragged && i >= 1 && srow_shown(i) && in_rect(srow_rect(p->screen, i), p->x, p->y)) {
 			const char* key = rowKeys[curPage][i - 1];
 			if (key[0] != '@' && rowTagOn[i] && in_rect(rowTag[i], p->x, p->y)) row_reset(key);
-			else row_change(key, key[0] != '@' && in_rect(rowBack[i], p->x, p->y) ? -1 : 1, scopeAll);
+			else row_change(key, strcmp(key, "@overlay") && in_rect(rowBack[i], p->x, p->y) ? -1 : 1, scopeAll);
 		}
 		rowPressed = -1;
 		ignorePointerUp = false;
@@ -8916,6 +8960,8 @@ static enum GameExit game_run_inner(Config* c, const char* rom, bool fromLibrary
 	ROW(PG_CONTROLS, "button_dpad_left");
 	ROW(PG_CONTROLS, "button_dpad_right");
 	ROW(PG_CONTROLS, "turbo_rate");
+	if (ctlProf) ROW(PG_CONTROLS, "@ctl"); /* (the quick bar's Controls picker and Sun row, for devices without touch) */
+	if (sunHere) ROW(PG_CONTROLS, "@sun");
 	ROW(PG_SPEED, "show_fps");
 	ROW(PG_SPEED, "match_display");
 	ROW(PG_SPEED, "frame_buffer");

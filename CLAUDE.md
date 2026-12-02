@@ -737,7 +737,7 @@ release zip, which replaces the main install.
   whole display and draw_game draws the map there; the map capture keeps
   running). muos-play.sh also sets GBADS_RUMBLE="FILE|ON|OFF" (muOS's
   board/rumble, values as its RUMBLE()), `--home-name=Menu`, first-run
-  `hotkey_states = slot`, `toggle_button = off` and `map_scale = fit` on 720x720 / 1024x768,
+  `hotkey_states = slot`, `toggle_button = off`, `hotkey_quick_menu = none` (in hotkeys.cfg) and `map_scale = fit` on 720x720 / 1024x768,
   `--retroarch-cfg` (muOS's), save states shared once (`state_folder = retroarch` in
   library.cfg, GBA DS's own slot/auto states copied to RetroArch's folder where it has
   none, marker `states/muos-states-shared`), and MUOS/bios/gba_bios.bin copied to
@@ -748,7 +748,8 @@ release zip, which replaces the main install.
   `autosave_minutes`, `save_backups` (`<state_dir>/save-backups`),
   `battery_warn`, the controls card (`controls_card`; not with an input
   script unless GBADS_CARD), slot hotkeys (HK_SLOT_PREV/NEXT), the map's
-  `mapSlow` back-off, `ui_px_fit` for fixed-unit screens. muOS sources are
+  `mapSlow` back-off, `ui_px_fit` for fixed-unit screens. The pause menu's Controls page has `@ctl` (Button layout, profile `controls`) and
+  `@sun` (Boktai) rows, the quick bar's picker and Sun row for devices without touch. muOS sources are
   github.com/MustardOS/internal and frontend (tag 2606.0_Andromeda; main is
   Supernova).
 - EmulationStation: `/usr/bin/runemu.sh` launches games; the GBA command is

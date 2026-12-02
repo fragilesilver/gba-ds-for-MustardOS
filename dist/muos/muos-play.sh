@@ -148,6 +148,14 @@ case "$(getvar device mux/width)x$(getvar device mux/height)" in
 esac
 # the toggle's on-screen key is for touchscreens: Menu + A turns the second screen here
 first toggle_button off
+# the quick bar (Menu + X) is worked by touch: no hotkey for it here (its Controls
+# picker and Sun row are in the pause menu's Controls page too). Settings >
+# Controls > Hotkeys can give it one again.
+HOTKEYS="$DATA/states/hotkeys.cfg"
+if ! grep -q '^hotkey_quick_menu *=' "$HOTKEYS" 2>/dev/null; then
+	echo "hotkey_quick_menu = none" >> "$HOTKEYS"
+	log "first run: hotkey_quick_menu = none"
+fi
 
 # --- a GBA BIOS: muOS's own (MUOS/bios/gba_bios.bin), copied to where GBA DS
 # looks for one (its data folder's bios/), for Settings > System > GBA BIOS.

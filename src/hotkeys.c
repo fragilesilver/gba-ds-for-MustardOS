@@ -21,7 +21,9 @@ static const char* const btnTitles[B_COUNT] = { "A", "B", "X", "Y", "Start", "Se
 static const char* const actionTitles[HK_COUNT] = { N_("Close emulator"), N_("Close game"), N_("Quick save state"), N_("Quick load state"), N_("Open quick menu"), N_("Swap screens"),
                                                     N_("Toggle selected shader"), N_("Turn second screen"), N_("Previous save slot"), N_("Next save slot")};
 
+static const char* homeName = HOME_TITLE; /* HOME's name: home_name (muOS: Menu), else HOME_TITLE */
 const char* hotkey_btn_title(int b) {
+	if (b == B_HOME) return homeName;
 	return b >= 0 && b < B_COUNT ? tr(btnTitles[b]) : "";
 }
 
@@ -118,11 +120,11 @@ static void draw(int scr, const View_* v) {
 		if (v->listen == i) {
 			val = N_("Press a button"), vc = C_GOLD;
 		} else if (i == R_MOD) {
-			val = btnTitles[v->mod];
+			val = hotkey_btn_title(v->mod);
 		} else if (v->btn[i - 1] < 0) {
 			val = N_("None"), vc = C_DIM;
 		} else {
-			snprintf(buf, sizeof(buf), "%s + %s", btnTitles[v->mod], btnTitles[v->btn[i - 1]]);
+			snprintf(buf, sizeof(buf), "%s + %s", hotkey_btn_title(v->mod), hotkey_btn_title(v->btn[i - 1]));
 			val = buf;
 		}
 		ui_font_text(scr, TF_BOLD, b.x + b.w - px * 6, b.y + b.h / 2, px * 5, val, vc, 1);
@@ -134,12 +136,12 @@ static void draw(int scr, const View_* v) {
 		foot = v->note, fc = C_GOLD;
 	} else if (v->listen >= 0) {
 		if (v->secondsLeft >= 0) snprintf(line, sizeof(line), tr("Kept as it was in %d s if nothing is pressed"), v->secondsLeft), foot = line;
-		else if (v->listen == R_MOD) snprintf(line, sizeof(line), tr("%s, Select, Start or L3. Tap to keep it as it is"), HOME_TITLE), foot = line;
+		else if (v->listen == R_MOD) snprintf(line, sizeof(line), tr("%s, Select, Start or L3. Tap to keep it as it is"), homeName), foot = line;
 		else foot = N_("Tap to set none");
 	} else if (v->sel == R_MOD) {
 		foot = N_("Select or Start still reach the game when tapped on their own, L3 still opens the quick menu");
 	} else if (v->sel == R_RESET) {
-		snprintf(line, sizeof(line), tr("%s as the hotkey button, with Start, B, R1, L1, X, Up, Down, A, Left and Right"), HOME_TITLE), foot = line;
+		snprintf(line, sizeof(line), tr("%s as the hotkey button, with Start, B, R1, L1, X, Up, Down, A, Left and Right"), homeName), foot = line;
 	} else if (v->sel == R_DONE) {
 		foot = N_("Kept for every game");
 	}
@@ -158,7 +160,7 @@ static bool all_released(void) {
 static bool assign(View_* v, int row, int b) {
 	if (row == R_MOD) {
 		if (b != B_HOME && b != B_SELECT && b != B_START && b != B_L3) {
-			snprintf(v->note, sizeof(v->note), tr("The hotkey button can be %s, Select, Start or L3"), HOME_TITLE);
+			snprintf(v->note, sizeof(v->note), tr("The hotkey button can be %s, Select, Start or L3"), homeName);
 			return false;
 		}
 		v->mod = b;
@@ -180,7 +182,7 @@ static bool assign(View_* v, int row, int b) {
 		return true;
 	}
 	if (b == B_HOME) {
-		snprintf(v->note, sizeof(v->note), tr("%s opens the menu: press another button"), HOME_TITLE);
+		snprintf(v->note, sizeof(v->note), tr("%s opens the menu: press another button"), homeName);
 		return false;
 	}
 	if (b == v->mod) {
@@ -191,7 +193,7 @@ static bool assign(View_* v, int row, int b) {
 	for (int i = 0; i < HK_COUNT; ++i) {
 		if (i != a && v->btn[i] == b) {
 			v->btn[i] = -1;
-			snprintf(v->note, sizeof(v->note), tr("%s was %s's: that has no button now"), btnTitles[b], actionTitles[i]);
+			snprintf(v->note, sizeof(v->note), tr("%s was %s's: that has no button now"), hotkey_btn_title(b), actionTitles[i]);
 		}
 	}
 	v->btn[a] = b;
@@ -218,6 +220,7 @@ static void save(Config* cfg, const View_* v) {
 }
 
 void hotkeys_run(Config* cfg) {
+	if (cfg->homeName[0]) homeName = cfg->homeName;
 	View_ v = { 0 };
 	hotkeys_resolve(cfg, &v.mod, v.btn, false);
 	int startMod = v.mod, startBtn[HK_COUNT];
@@ -298,7 +301,7 @@ void hotkeys_run(Config* cfg) {
 				Config d;
 				config_defaults(&d);
 				hotkeys_resolve(&d, &v.mod, v.btn, false);
-				snprintf(v.note, sizeof(v.note), tr("Back to %s and the buttons it started with"), HOME_TITLE);
+				snprintf(v.note, sizeof(v.note), tr("Back to %s and the buttons it started with"), homeName);
 			} else if (act >= 0) {
 				v.listen = act;
 				v.note[0] = 0;

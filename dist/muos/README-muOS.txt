@@ -49,6 +49,8 @@ Controls
   Save backups (last 3 versions of each save), Low battery warning.
 - MENU + A: turn the second screen's pages or views, in games that have
   them, once Settings > Second screen > Contextual toggle is on.
+- Thrasher's and Super Mario Advance 2's other button layout, and the Boktai
+  games' sunlight: the pause menu's Controls page (Button layout, Sun).
 - MENU + Up: swap the game and the second screen. More hotkeys in
   Settings > Controls > Hotkeys.
 - GBA A is the right face button and B the bottom one, whichever controller
