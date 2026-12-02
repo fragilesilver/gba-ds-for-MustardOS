@@ -20,9 +20,9 @@ web-player publishing), these rules replace it here:
   (`## vX.Y.Z+muos: ... (date)`, above upstream's sections); push a tag
   `vX.Y.Z-muos` on `main`. A fix before the next upstream version replaces
   that release (the owner's choice, Dec 2, 2026: no `-muos.2`): its changes go
-  into the same changelog section, and the release and its tag are deleted and
-  made again on the new `main` (`gh api` DELETE releases/<id> and
-  git/refs/tags/<tag>, then the workflow with the tag). `.github/workflows/muos-release.yml` builds the
+  into the same changelog section, the owner deletes the old release and its tag
+  on GitHub (sessions get HTTP 403 deleting them), then the workflow is run again
+  with the same tag on the new `main`. `.github/workflows/muos-release.yml` builds the
   `.muxapp` and publishes the GitHub release with that section as its notes.
 - **Commits:** the session's own identity (not kyannon's author line).
 - **Upstream-only workflows** (android, regress, web-player, wiki) are limited
