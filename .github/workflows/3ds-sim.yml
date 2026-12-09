@@ -36,6 +36,7 @@ on:
 
 jobs:
   sim:
+    if: github.repository == 'kyannon/gba-ds' # (upstream's files: this fork publishes only the muOS package)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:

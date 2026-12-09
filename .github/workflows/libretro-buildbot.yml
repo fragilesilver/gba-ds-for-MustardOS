@@ -33,6 +33,7 @@ on:
 
 jobs:
   build:
+    if: github.repository == 'kyannon/gba-ds' # (upstream's files: this fork publishes only the muOS package)
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
