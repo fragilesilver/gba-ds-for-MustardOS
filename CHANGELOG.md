@@ -1,8 +1,21 @@
 # Changelog
 
-## v1.9+muos: GBA DS External Core for muOS (not yet released)
+## v1.9+muos: GBA DS External Core for muOS (2026-12-09)
 
 Upstream GBA DS v1.9 (its sections below, from v1.7.1) with muOS support. Since v1.7+muos:
+
+### From upstream
+- **17 new games with a second screen**, among them Mega Man Battle Network 6, Mario Golf: Advance Tour, Mario Power Tennis, Harvest Moon: More Friends of Mineral Town, Grand Theft Auto Advance, Kurukuru Kururin and a shelf of pinball games (Hardcore Pinball, The Pinball of the Dead, Pac-Man Pinball Advance and more). Golden Sun's battle Status now turns through the party, and Metroid: Zero Mission and Metroid Fusion show their Status.
+- **Games take less work to run** (mGBA with GBA DS's speed patches), which helps on muOS's slower handhelds.
+- **Game Boy Player rumble** (Settings > Controls > Game Boy Player; off at first, for one game or all, and the game starts again to pick it up): Pokémon Pinball: Ruby & Sapphire, Mario & Luigi: Superstar Saga and Super Mario Advance 4 rumble as on a GameCube, through muOS's motor like the cartridges with a motor of their own.
+- **Fixes**, among them: a save state that could hang the game, Menu + B (Close game) no longer quitting GBA DS when the game was started from its own list, a game started after another no longer showing what the last one left on the second screen, and Pokémon Pinball's two-screen view using less memory and no longer slowing down for a few seconds at a time.
+
+### Changed on muOS
+- The pause menu's Controls page now has Game Boy Player beside this fork's Button layout and Sun rows.
+
+### Known issues
+- Still untested on a device: Andromeda, sharing save states with RetroArch, the Game Boy core entries, Game Boy Player rumble on muOS's motor.
+- Game Boy and Game Boy Color saves are shared with RetroArch's mGBA core, not Gambatte: set those folders' RetroArch core to mGBA to go back and forth.
 
 ## v1.9 (2026-12-08)
 
