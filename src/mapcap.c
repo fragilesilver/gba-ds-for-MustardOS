@@ -1,17 +1,26 @@
 #include "mapcap.h"
+#include "trace.h"
 #include "profiles.h"
-#ifdef __ANDROID__
+#if defined(__ANDROID__) && !defined(GBADS_LIBRETRO)
 #include "android.h"
+#endif
+#ifdef __3DS__
+#include "host.h"
 #endif
 
 #include <pthread.h>
+#ifndef _WIN32
 #include <sys/resource.h>
 #include <sys/syscall.h>
+#endif
 #include <unistd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
 #include <string.h>
+#ifdef __3DS__
+#include "host.h"
+#endif
 
 struct MapCapture {
 	const MapProfile* prof;
@@ -55,6 +64,9 @@ struct MapCapture {
 	void* playState; /* the last state captured in play, and the one before (a briefing's Status comes from them, MF-6) */
 	void* playOld;
 	bool noFlip;     /* the game wouldn't turn the pause page last time: don't wait for it */
+	bool onPageB;    /* this capture is of the second page (the Status): the map's own tidy-ups that aren't lettering (underRect, tab) are left out */
+	uint32_t* mapTop; /* the last map's pixels, for the second page's pageBFromMap rects (MZM-6) */
+	bool mapTopValid;
 
 	uint32_t* published[MAP_MAX_FRAMES];
 	int pubFrames;
@@ -374,7 +386,7 @@ static uint32_t to_fb(uint32_t rgb) { /* 0xRRGGBB -> framebuffer 0xBBGGRR */
 
 static void recolor(MapCapture* mc, uint32_t* out) {
 	const MapProfile* p = mc->prof;
-	for (int r = 0; r < 6 && p->recolor[r].w; ++r) {
+	for (int r = 0; r < 8 && p->recolor[r].w; ++r) {
 		int x0 = IMAX(p->recolor[r].x, mc->cx), x1 = IMIN(p->recolor[r].x + p->recolor[r].w, mc->cx + mc->cw);
 		int y0 = IMAX(p->recolor[r].y, mc->cy), y1 = IMIN(p->recolor[r].y + p->recolor[r].h, mc->cy + mc->ch);
 		int n = IMIN(p->recolor[r].n, 16);
@@ -438,7 +450,7 @@ static void grab_under(MapCapture* mc, Emu* s) {
 	emu_layers(s, p->underLayers);
 	emu_state_load(s, mc->underState);
 	emu_frame(s, 0);
-	memcpy(mc->under, s->fb, GBA_W * GBA_H * sizeof(uint32_t));
+	memcpy(mc->under, emu_fb(s), GBA_W * GBA_H * sizeof(uint32_t));
 	emu_layers(s, 0x1F);
 	if (n > base) emu_hide_sprites(s, rules, base);
 	emu_state_load(s, mc->underState);
@@ -450,10 +462,20 @@ static void crop(MapCapture* mc, const uint32_t* fb, uint32_t* out) {
 	for (int y = 0; y < mc->ch; ++y) {
 		memcpy(&out[y * mc->cw], &fb[(mc->cy + y) * GBA_W + mc->cx], mc->cw * sizeof(uint32_t));
 	}
-	if (mc->clean && mc->underValid) patch_under(mc, out);
+	if (mc->clean && mc->underValid && !mc->onPageB) patch_under(mc, out);
 	if (mc->clean && p->glyphs[0].w) remove_glyphs(mc, out);
 	if (mc->clean && p->recolor[0].w) recolor(mc, out);
-	if (mc->clean && p->tab.n) paint_tab(mc, out);
+	if (mc->clean && p->tab.n && !mc->onPageB) paint_tab(mc, out);
+	if (mc->clean && mc->onPageB && mc->mapTopValid) {
+		for (int r = 0; r < 3 && p->pageBFromMap[r].x1; ++r) {
+			for (int y = IMAX(p->pageBFromMap[r].y0, mc->cy); y <= IMIN(p->pageBFromMap[r].y1, mc->cy + mc->ch - 1); ++y) {
+				for (int x = IMAX(p->pageBFromMap[r].x0, mc->cx); x <= IMIN(p->pageBFromMap[r].x1, mc->cx + mc->cw - 1); ++x) {
+					size_t i = (size_t) (y - mc->cy) * mc->cw + (x - mc->cx);
+					out[i] = mc->mapTop[i];
+				}
+			}
+		}
+	}
 	if (!mc->tight || !p->masks[0].w) return;
 	if (!mc->tileValid) find_tile(mc, fb);
 	if (p->arrows[0].w) remove_arrows(mc, out);
@@ -480,15 +502,38 @@ static int count_diff(const uint32_t* a, const uint32_t* b, size_t n, int limit)
 	return d;
 }
 
-static bool map_up(const MapProfile* p, Emu* s) {
-	return memprobes_match(p->mem, 4, s) && screen_matches(p, s->fb);
+/* A frame of the shadow core, drawn only if its picture is looked at after. */
+static void frame_if(Emu* s, uint32_t keys, bool drawn) {
+	if (drawn) emu_frame(s, keys);
+	else emu_frame_blind(s, keys);
 }
-/* want: a pause page's probes; its frame isn't the map's, so its RAM value says it's up */
+
+static bool map_up(const MapProfile* p, Emu* s) {
+	return memprobes_match(p->mem, 4, s) && screen_matches(p, emu_fb(s));
+}
+/* want: a pause page's probes; the second page's frame isn't the map's, so its RAM value says it's up; the first
+ * page is the map, which has to look like it too (the pause just opened says it's on the map before it's drawn: MZM-6) */
 static bool page_up(const MapProfile* p, Emu* s, const MemProbe* want) {
+	if (want == p->pageA) return memprobes_match(want, 2, s) && map_up(p, s);
 	return want ? memprobes_match(p->mem, 4, s) && memprobes_match(want, 2, s) : map_up(p, s);
 }
 
 static bool grab_rate(MapCapture* mc, const void* state);
+
+/* sprites up in this frame's OAM (not switched off, on the screen's rows) */
+static int oam_shown(Emu* s) {
+	uint16_t oam[512];
+	emu_oam_read(s, oam);
+	int n = 0;
+	for (int i = 0; i < 128; ++i) {
+		uint16_t a0 = oam[i * 4];
+		if ((a0 & 0x0300) == 0x0200) continue; /* (off) */
+		int y = a0 & 0xFF;
+		if (y >= 160 && y < 192) continue; /* (below the screen, not wrapped round) */
+		++n;
+	}
+	return n;
+}
 
 /* Summed brightness of a frame (fast, for comparing fade levels). */
 static long frame_luma(const uint32_t* px, size_t n) {
@@ -499,17 +544,56 @@ static long frame_luma(const uint32_t* px, size_t n) {
 static void place_rate(MapCapture* mc);
 
 static const char* do_capture_(MapCapture* mc, const void* state);
+/* The bench's sums: finished captures plus the one running so far, so a capture that outlasts a bench window is shared
+ * out over the windows it ran in (the game thread reads; it also owns mc). */
+static pthread_mutex_t workLock = PTHREAD_MUTEX_INITIALIZER;
+static struct {
+	uint32_t us, frames, since;
+	MapCapture* mc;
+	unsigned long f0;
+} work;
+
+static uint32_t clock_us(const struct timespec* t) {
+	return (uint32_t) t->tv_sec * 1000000u + (uint32_t) (t->tv_nsec / 1000);
+}
+
+void mapcap_work_totals(uint32_t* us, uint32_t* frames) {
+	struct timespec t;
+	pthread_mutex_lock(&workLock);
+	clock_gettime(CLOCK_MONOTONIC, &t); /* (inside the lock: a total never reads more than its capture's end gives) */
+	*us = work.us;
+	*frames = work.frames;
+	if (work.mc) {
+		*us += clock_us(&t) - work.since;
+		*frames += (uint32_t) (__atomic_load_n(&work.mc->shadow.frames, __ATOMIC_RELAXED) - work.f0);
+	}
+	pthread_mutex_unlock(&workLock);
+}
 /* A capture, timed for GBADS_DEBUG: how long, how many of the shadow
  * core's frames */
 static const char* do_capture(MapCapture* mc, const void* state) {
 	static int dbg = -1;
 	if (dbg < 0) dbg = getenv("GBADS_DEBUG") != NULL;
 	struct timespec t0, t1;
+	unsigned long f0 = mc->shadow.frames, b0 = mc->shadow.blindFrames;
+	pthread_mutex_lock(&workLock);
 	clock_gettime(CLOCK_MONOTONIC, &t0);
-	unsigned long f0 = mc->shadow.frames;
+	work.since = clock_us(&t0), work.f0 = f0, work.mc = mc;
+	pthread_mutex_unlock(&workLock);
 	const char* err = do_capture_(mc, state);
+	pthread_mutex_lock(&workLock);
 	clock_gettime(CLOCK_MONOTONIC, &t1);
-	if (dbg) fprintf(stderr, "capture: %.0f ms, %lu frames%s%s\n", (t1.tv_sec - t0.tv_sec) * 1e3 + (t1.tv_nsec - t0.tv_nsec) / 1e6, mc->shadow.frames - f0,
+	work.us += clock_us(&t1) - clock_us(&t0), work.frames += (uint32_t) (mc->shadow.frames - f0), work.mc = NULL;
+	pthread_mutex_unlock(&workLock);
+	if (traceOn) {
+		double ms = (t1.tv_sec - t0.tv_sec) * 1e3 + (t1.tv_nsec - t0.tv_nsec) / 1e6;
+		TRACE_ADD("mapcap.capture_ms", ms);
+		TRACE_ADD("mapcap.capture_frames", (double) (mc->shadow.frames - f0));
+		if (mc->cancel) TRACE_ADD("mapcap.called_off", 1);
+		if (ms > 400) trace("mapcap: a capture took %.0f ms (%lu frames of the hidden copy)%s", ms, mc->shadow.frames - f0, mc->cancel ? ", called off" : "");
+	}
+	if (dbg) fprintf(stderr, "capture: %.0f ms, %lu frames (%lu drawn)%s%s\n", (t1.tv_sec - t0.tv_sec) * 1e3 + (t1.tv_nsec - t0.tv_nsec) / 1e6,
+	                 mc->shadow.frames - f0, (mc->shadow.frames - f0) - (mc->shadow.blindFrames - b0),
 	                 mc->cancel ? ", called off" : err ? ": " : "", mc->cancel ? "" : err ? err : "");
 	return err;
 }
@@ -538,6 +622,7 @@ static const char* do_capture_(MapCapture* mc, const void* state) {
 		mc->workPages = false;
 		return err;
 	}
+	if (p->pageBHideLayers) emu_layers(s, 0x1F); /* (every layer again: the page isn't known yet) */
 	if (!emu_state_load(s, state)) {
 		return "state load failed";
 	}
@@ -549,6 +634,9 @@ static const char* do_capture_(MapCapture* mc, const void* state) {
 	const bool onA = p->pageA[0].addr && memprobes_match(p->pageA, 2, s);
 	const bool onB = p->pageB[0].addr && memprobes_match(p->pageB, 2, s);
 	const MemProbe* wantPage = onA ? p->pageB : onB ? p->pageA : NULL;
+	/* in play, the toggle's other view (GEN-14, ONPRESS): the second page, opened from the first (MF-7, MZM-7) */
+	const bool altPage = !wantPage && p->onPress && !p->altHere && p->pageB[0].addr && mapcap_alt_view();
+	mc->onPageB = false;
 	if (!wantPage && map_up(p, s)) {
 		return "screen already looks like the map";
 	}
@@ -561,16 +649,42 @@ static const char* do_capture_(MapCapture* mc, const void* state) {
 		}
 		mc->noFlip = false;
 	}
+	if (onA && !mc->noFlip) {
+		/* the pause just opened: its map drawn and the page button taken before it's pressed (MZM-6) */
+		int g = 0;
+		while (g < 90 && !page_up(p, s, p->pageA)) emu_frame_blind(s, 0), ++g;
+		if (g < 90) for (g = 0; g < 40; ++g) emu_frame_blind(s, 0);
+	}
 	if (p->openPoke.addr && !wantPage) emu_write8(s, p->openPoke.addr, p->openPoke.value);
 	/* (openAlt: the game's other way to the map, from where it's asked for) */
 	const MacroStep* open = onA ? p->toB : onB ? p->toA :
 	                        p->openAlt[0].frames && memprobes_match(p->openAltIf, 2, s) ? p->openAlt : p->open;
+	/* (the button presses and the waits on memory aren't looked at: they run without drawing) */
 	for (int i = 0; i < 8 && open[i].frames; ++i) {
 		for (int f = 0; f < open[i].frames; ++f) {
-			emu_frame(s, open[i].keys);
+			emu_frame_blind(s, open[i].keys);
 		}
 	}
-	if (wantPage) {
+	if (altPage) {
+		/* the pause up on its first page, then its button to the second (the pause still opening takes none) */
+		int g = 0;
+		while (g < 90 && !memprobes_match(p->pageA, 2, s)) emu_frame_blind(s, 0), ++g;
+		if (g >= 90) return "pause screen did not open";
+		for (g = 0; g < 40; ++g) emu_frame_blind(s, 0);
+		for (int i = 0; i < 2 && p->toB[i].frames; ++i) {
+			for (int f = 0; f < p->toB[i].frames; ++f) emu_frame_blind(s, p->toB[i].keys);
+		}
+		g = 0;
+		while (g < 90 && !page_up(p, s, p->pageB)) emu_frame_blind(s, 0), ++g;
+		if (g >= 90) return "no other page here";
+		wantPage = p->pageB;
+	}
+	mc->onPageB = wantPage && wantPage == p->pageB;
+	if (mc->onPageB && p->pageBHideLayers) {
+		emu_layers(s, 0x1F & ~p->pageBHideLayers);
+		emu_write16(s, 0x04000000, emu_read16(s, 0x04000000)); /* (the renderer takes it at DISPCNT's next write) */
+	}
+	if (wantPage && !altPage) {
 		/* the game turns the page, or doesn't (a briefing shows the map but takes no R): then the
 		 * page is taken from a recent state in play (the last may be from as the briefing began) */
 		int g = 0;
@@ -600,15 +714,21 @@ static const char* do_capture_(MapCapture* mc, const void* state) {
 			if (!got) return "no other page here";
 		}
 	}
+	if (mc->onPageB && p->pageBWait) {
+		/* (what the page draws in as it opens, blinking: over before it's taken) */
+		int g = 0;
+		while (g < 90 && !page_up(p, s, p->pageB)) emu_frame_blind(s, 0), ++g;
+		for (g = 0; g < p->pageBWait; ++g) emu_frame_blind(s, 0);
+	}
 	if (p->open2[0].frames) {
 		int limit = p->openWithin ? p->openWithin : p->settleMax;
 		int g = 0;
-		while (g < limit && !memprobes_match(p->mem, 4, s)) emu_frame(s, 0), ++g;
+		while (g < limit && !memprobes_match(p->mem, 4, s)) emu_frame_blind(s, 0), ++g;
 		if (g >= limit) return "map button did nothing";
 		if (memprobes_match(p->open2If, 2, s)) {
-			for (int f = 0; f < p->open2Delay; ++f) emu_frame(s, 0);
+			for (int f = 0; f < p->open2Delay; ++f) emu_frame_blind(s, 0);
 			for (int i = 0; i < 4 && p->open2[i].frames; ++i) {
-				for (int f = 0; f < p->open2[i].frames; ++f) emu_frame(s, p->open2[i].keys);
+				for (int f = 0; f < p->open2[i].frames; ++f) emu_frame_blind(s, p->open2[i].keys);
 			}
 		}
 	}
@@ -623,7 +743,7 @@ static const char* do_capture_(MapCapture* mc, const void* state) {
 			if (presses < p->openTries) {
 				/* ignored for now: press it again */
 				for (int i = 0; i < 8 && open[i].frames; ++i) {
-					for (int g = 0; g < open[i].frames; ++g) emu_frame(s, open[i].keys);
+					for (int g = 0; g < open[i].frames; ++g) emu_frame_blind(s, open[i].keys);
 				}
 				++presses, base = f;
 				continue;
@@ -636,7 +756,7 @@ static const char* do_capture_(MapCapture* mc, const void* state) {
 			continue;
 		}
 		everUp = true;
-		crop(mc, s->fb, mc->work[0]);
+		crop(mc, emu_fb(s), mc->work[0]);
 		if (havePrev && count_diff(mc->prev, mc->work[0], n, p->maxDiff) <= p->maxDiff) {
 			if (++stable >= p->stableFrames) {
 				break;
@@ -650,13 +770,23 @@ static const char* do_capture_(MapCapture* mc, const void* state) {
 	if (f >= p->settleMax) {
 		return everUp ? "map screen never settled" : "map screen did not appear";
 	}
-	if (mc->clean && p->underRect[0].x1) {
+	if (p->flicker) {
+		/* (the frame with more sprites up: the next one, or the one after, back on this one's beat) */
+		int now = oam_shown(s);
+		emu_frame(s, 0);
+		if (oam_shown(s) < now) emu_frame(s, 0);
+		if (!page_up(p, s, wantPage)) return "map screen never settled";
+		crop(mc, emu_fb(s), mc->work[0]);
+	}
+	if (mc->clean && p->underRect[0].x1 && !mc->onPageB) {
 		grab_under(mc, s);
 		if (mc->underValid) patch_under(mc, mc->work[0]);
 	}
 	mc->workFrames = 1;
 	int want = p->animFrames > MAP_MAX_FRAMES ? MAP_MAX_FRAMES : p->animFrames;
 	int step = p->animStep;
+	/* (fewer frames than the profile's: spread over the same time) */
+	if (p->animFrames > want && want > 0) step = (p->animFrames * p->animStep + want - 1) / want;
 	if (mc->still && p->animCycle > want * step) {
 		want = MAP_MAX_FRAMES;
 		step = (p->animCycle + want - 1) / want;
@@ -665,13 +795,11 @@ static const char* do_capture_(MapCapture* mc, const void* state) {
 	mc->workPages = false; /* (blinking markers) */
 	bool animated = false;
 	for (int i = 1; i < want; ++i) {
-		for (int k = 0; k < step; ++k) {
-			emu_frame(s, 0);
-		}
+		for (int k = 0; k < step; ++k) frame_if(s, 0, k == step - 1);
 		if (!page_up(p, s, wantPage)) {
 			break;
 		}
-		crop(mc, s->fb, mc->work[i]);
+		crop(mc, emu_fb(s), mc->work[i]);
 		if (memcmp(mc->work[i], mc->work[0], n * sizeof(uint32_t))) {
 			animated = true;
 		}
@@ -711,6 +839,7 @@ static const char* do_capture_(MapCapture* mc, const void* state) {
 		}
 		if (mc->rateValid) place_rate(mc);
 	}
+	if (mc->mapTop && !mc->onPageB) memcpy(mc->mapTop, mc->work[0], n * sizeof(uint32_t)), mc->mapTopValid = true;
 	return NULL;
 }
 
@@ -720,11 +849,14 @@ static bool grab_rate(MapCapture* mc, const void* state) {
 	Emu* s = &mc->shadow;
 	int w = p->rate.w, h = p->rate.h;
 	if ((w + 2) * (h + 2) > 256 * 16 || !emu_state_load(s, state)) return false;
-	emu_frame(s, 0);
+	/* (only the last frame is looked at: the others run without drawing) */
+	int left = 1 + p->rate.wait;
+	for (int i = 0; i < 4 && p->rate.open[i].frames; ++i) left += p->rate.open[i].frames;
+	frame_if(s, 0, --left == 0);
 	for (int i = 0; i < 4 && p->rate.open[i].frames; ++i) {
-		for (int f = 0; f < p->rate.open[i].frames; ++f) emu_frame(s, p->rate.open[i].keys);
+		for (int f = 0; f < p->rate.open[i].frames; ++f) frame_if(s, p->rate.open[i].keys, --left == 0);
 	}
-	for (int f = 0; f < p->rate.wait; ++f) emu_frame(s, 0);
+	for (int f = 0; f < p->rate.wait; ++f) frame_if(s, 0, --left == 0);
 	uint32_t text = to_fb(p->rate.text);
 	/* the digits, plus a 1-pixel outline in the map's background colour */
 	int count = 0;
@@ -732,7 +864,7 @@ static bool grab_rate(MapCapture* mc, const void* state) {
 	for (int y = 0; y < h; ++y) {
 		for (int x = 0; x < w; ++x) {
 			mc->rateMask[y * w + x] = false;
-			if ((s->fb[(p->rate.y + y) * GBA_W + p->rate.x + x] & 0xFFFFFF) == text) ++count;
+			if ((emu_fb(s)[(p->rate.y + y) * GBA_W + p->rate.x + x] & 0xFFFFFF) == text) ++count;
 		}
 	}
 	if (count < 12) return false; /* the pause screen didn't come up */
@@ -745,7 +877,7 @@ static bool grab_rate(MapCapture* mc, const void* state) {
 				for (int dx = -1; dx <= 1; ++dx) {
 					int u = x - 1 + dx, v = y - 1 + dy;
 					if (u < 0 || v < 0 || u >= w || v >= h) continue;
-					bool t = (s->fb[(p->rate.y + v) * GBA_W + p->rate.x + u] & 0xFFFFFF) == text;
+					bool t = (emu_fb(s)[(p->rate.y + v) * GBA_W + p->rate.x + u] & 0xFFFFFF) == text;
 					if (t && !dx && !dy) isText = true;
 					if (t) nearText = true;
 				}
@@ -791,12 +923,16 @@ static void publish(MapCapture* mc, const char* err);
 
 static void* worker(void* arg) {
 	MapCapture* mc = arg;
+	trace_thread("gbads-mapcap");
 	/* the live game (and its audio) gets the CPU first */
-#ifndef __wasi__
+#if !defined(__wasi__) && !defined(_WIN32) && !defined(__APPLE__) /* (a thread of its own: Linux; macOS and Windows keep the default) */
 	setpriority(PRIO_PROCESS, (id_t) syscall(SYS_gettid), 10);
 #endif
-#ifdef __ANDROID__
+#if defined(__ANDROID__) && !defined(GBADS_LIBRETRO)
 	android_pin_worker_thread("map capture");
+#endif
+#ifdef __3DS__
+	host_capture_thread_lower();
 #endif
 	pthread_mutex_lock(&mc->lock);
 	while (mc->running) {
@@ -804,8 +940,9 @@ static void* worker(void* arg) {
 			pthread_cond_wait(&mc->cond, &mc->lock);
 			continue;
 		}
-		mc->pending = false;
-		mc->busy = true;
+		/* (busy first: the game thread reads pending and then busy without the lock, and must never see both clear) */
+		__atomic_store_n(&mc->busy, true, __ATOMIC_SEQ_CST);
+		__atomic_store_n(&mc->pending, false, __ATOMIC_SEQ_CST);
 		pthread_mutex_unlock(&mc->lock);
 
 		const char* err = do_capture(mc, mc->snapshot);
@@ -814,7 +951,7 @@ static void* worker(void* arg) {
 		/* (called off: a newer one's wanted; neither a result nor a failure) */
 		if (!mc->cancel) publish(mc, err);
 		mc->cancel = false;
-		mc->busy = false;
+		__atomic_store_n(&mc->busy, false, __ATOMIC_SEQ_CST);
 	}
 	pthread_mutex_unlock(&mc->lock);
 	return NULL;
@@ -823,8 +960,9 @@ static void* worker(void* arg) {
 /* A capture's result, for mapcap_poll (lock held). */
 static void publish(MapCapture* mc, const char* err) {
 	size_t n = mc->cropPixels;
-	mc->lastError = err;
-	mc->failures = err ? mc->failures + 1 : 0;
+	/* (the game thread reads failures, then lastError, without the lock) */
+	__atomic_store_n(&mc->lastError, err, __ATOMIC_RELEASE);
+	__atomic_store_n(&mc->failures, err ? mc->failures + 1 : 0, __ATOMIC_RELEASE);
 	if (err) return;
 	for (int i = 0; i < mc->workFrames; ++i) {
 		memcpy(mc->published[i], mc->work[i], n * sizeof(uint32_t));
@@ -832,7 +970,7 @@ static void publish(MapCapture* mc, const char* err) {
 	mc->pubFrames = mc->workFrames;
 	mc->pubStep = mc->workStep;
 	mc->pubPages = mc->workPages;
-	++mc->serial;
+	__atomic_store_n(&mc->serial, mc->serial + 1, __ATOMIC_RELEASE);
 }
 
 MapCapture* mapcap_create(const char* romPath, const char* gameCode, bool tight) {
@@ -882,6 +1020,7 @@ MapCapture* mapcap_create(const char* romPath, const char* gameCode, bool tight)
 		mc->underState = malloc(mc->stateSize);
 	}
 	mc->rateRef = calloc(mc->cropPixels, sizeof(uint32_t));
+	if (p->pageBFromMap[0].x1) mc->mapTop = calloc(mc->cropPixels, sizeof(uint32_t));
 	bool ok = mc->snapshot && mc->prev && mc->rateRef;
 	for (int i = 0; i < MAP_MAX_FRAMES; ++i) ok &= mc->work[i] && mc->published[i];
 	if (mc->clean && p->underRect[0].x1) ok &= mc->under && mc->underState;
@@ -904,6 +1043,10 @@ static void start_thread(MapCapture* mc) {
 	if (emu_sync_work()) mc->noThread = true;
 	if (!mc->running && !mc->noThread) {
 		mc->running = true;
+#ifdef __3DS__
+		host_next_thread_core(host_capture_core());
+		host_next_thread_name("hidden copy");
+#endif
 		if (pthread_create(&mc->thread, NULL, worker, mc) != 0) mc->running = false, mc->noThread = true;
 	}
 }
@@ -916,6 +1059,7 @@ void mapcap_destroy(MapCapture* mc) {
 	if (webLive == mc) webLive = NULL;
 #endif
 	if (mc->running) {
+		trace("mapcap: stopping the capture thread%s", mc->busy ? " (a capture is running: called off)" : "");
 		pthread_mutex_lock(&mc->lock);
 		mc->running = false;
 		if (mc->busy) mc->cancel = true; /* (closing: a capture running isn't waited for: some take seconds) */
@@ -932,6 +1076,7 @@ void mapcap_destroy(MapCapture* mc) {
 	free(mc->under);
 	free(mc->underState);
 	free(mc->rateRef);
+	free(mc->mapTop);
 	free(mc->snapshot);
 	free(mc->playState);
 	free(mc->playOld);
@@ -1130,7 +1275,8 @@ bool mapcap_request(MapCapture* mc, Emu* live) {
 		publish(mc, do_capture(mc, mc->snapshot));
 		return true;
 	}
-	pthread_mutex_lock(&mc->lock);
+	/* (no waiting for the worker's lock: a miss is tried again next frame) */
+	if (pthread_mutex_trylock(&mc->lock) != 0) return false;
 	if (mc->busy || mc->pending) {
 		pthread_mutex_unlock(&mc->lock);
 		return false;
@@ -1138,7 +1284,7 @@ bool mapcap_request(MapCapture* mc, Emu* live) {
 	/* The worker only reads the snapshot after `pending` is set. */
 	bool ok = emu_state_save(live, mc->snapshot);
 	if (ok) {
-		mc->pending = true;
+		__atomic_store_n(&mc->pending, true, __ATOMIC_SEQ_CST);
 		pthread_cond_signal(&mc->cond);
 	}
 	pthread_mutex_unlock(&mc->lock);
@@ -1162,21 +1308,24 @@ void mapcap_cancel(MapCapture* mc) {
 		return;
 	}
 #endif
-	pthread_mutex_lock(&mc->lock);
+	/* (a miss is asked again next frame: the room is still changed) */
+	if (pthread_mutex_trylock(&mc->lock) != 0) return;
 	if (mc->busy) mc->cancel = true;
 	pthread_mutex_unlock(&mc->lock);
 }
 
+/* The game thread's calls each frame (busy, failures, poll) never wait for the worker's lock: it can be held while the
+ * worker is not running (a core 3 thread of the same priority has the core, and the kernel doesn't time-slice). */
 bool mapcap_busy(MapCapture* mc) {
-	pthread_mutex_lock(&mc->lock);
-	bool b = mc->busy || mc->pending;
-	pthread_mutex_unlock(&mc->lock);
-	return b;
+	/* (pending first: the worker sets busy before it clears pending) */
+	bool pending = __atomic_load_n(&mc->pending, __ATOMIC_SEQ_CST);
+	return pending || __atomic_load_n(&mc->busy, __ATOMIC_SEQ_CST);
 }
 
 bool mapcap_poll(MapCapture* mc, uint32_t lastSerial, MapResult* out) {
 	size_t n = mc->cropPixels;
-	pthread_mutex_lock(&mc->lock);
+	uint32_t serial = __atomic_load_n(&mc->serial, __ATOMIC_ACQUIRE);
+	if (serial == lastSerial || serial == 0 || pthread_mutex_trylock(&mc->lock) != 0) return false;
 	bool fresh = mc->serial != lastSerial && mc->serial != 0;
 	if (fresh) {
 		out->ok = true;
@@ -1202,15 +1351,27 @@ bool mapcap_poll(MapCapture* mc, uint32_t lastSerial, MapResult* out) {
 }
 
 int mapcap_failures(MapCapture* mc, const char** why) {
-	pthread_mutex_lock(&mc->lock);
-	int f = mc->failures;
-	if (why) *why = mc->lastError;
-	pthread_mutex_unlock(&mc->lock);
+	int f = __atomic_load_n(&mc->failures, __ATOMIC_ACQUIRE);
+	if (why) *why = __atomic_load_n(&mc->lastError, __ATOMIC_ACQUIRE);
 	return f;
 }
 
 bool mapcap_in_menu(MapCapture* mc, Emu* live) {
 	return mc->prof->menu[0].addr && memprobes_match(mc->prof->menu, 2, live);
+}
+
+bool mapcap_alt_here(MapCapture* mc, Emu* live) {
+	const MapProfile* p = mc ? mc->prof : NULL;
+	if (!p) return false;
+	if (p->altHere) return p->altHere(live);
+	if (!p->pageB[0].addr) return true;
+	/* two pause pages (MF-7, MZM-7): in play, not paused on either */
+	return memprobes_match(p->live, 4, live) && !memprobes_match(p->pageA, 2, live) && !memprobes_match(p->pageB, 2, live);
+}
+
+bool mapcap_paused_page(MapCapture* mc, Emu* live) {
+	const MapProfile* p = mc ? mc->prof : NULL;
+	return p && p->pageA[0].addr && (memprobes_match(p->pageA, 2, live) || memprobes_match(p->pageB, 2, live));
 }
 
 bool mapcap_live_ok(MapCapture* mc, Emu* live) {

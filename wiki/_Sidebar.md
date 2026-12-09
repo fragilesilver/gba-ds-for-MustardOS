@@ -7,12 +7,15 @@
 - [[Install on muOS]]
 - [[Install on Armada OS]]
 - [[Install on Android]]
+- [[Install on Nintendo 3DS]]
 - [[Launching from Android frontends]]
+- [[RetroArch core]]
 - [Play in your browser](https://kyannon.github.io/gba-ds/)
 
 **Use**
 - [[Playing]]
 - [[Supported games]]
+- [[Supported hardware]]
 - [[Game Boy games]]
 - [[Overlays]]
 - [[Settings]]

@@ -78,6 +78,7 @@ uint64_t ui_ticks(void);
 bool ui_screens_differ(void);
 enum UiFace { UI_FACE_GAME, UI_FACE_LIST, UI_FACE_MENU };
 void ui_face(enum UiFace f); /* what is up, for how one display is cut (GEN-19): the game as One display says, a menu over the whole display, the game list as One display says when its part fits (else the list alone); nothing on two displays */
+void ui_set_game_alone(bool alone); /* HW-14: the game has only its logo for the second screen (a small display gives it all of it) */
 enum UiFace ui_face_now(void);
 #define UI_STRIP_UNITS 76 /* the game list strip's height in its layout units (GEN-19) */
 bool ui_list_strip_extra(int px); /* the strip needs px more than its own height (a larger ROM path): cuts the display again if that changed; true then */
@@ -125,6 +126,7 @@ void ui_on_background(void (*fn)(void));
 void ui_on_foreground(void (*fn)(void));
 bool ui_next_pointer(Pointer* p);
 void ui_read_buttons(void);
+void ui_peek_buttons(bool* now); /* (another thread: the buttons now, nothing consumed) */
 
 /* Input script for automated testing (see config_usage). */
 void ui_load_script(const char* path);
@@ -142,6 +144,10 @@ double ui_last_present_ms(int view);
  * (the one the game is on: each frame is shown, none dropped when one comes
  * a little late); -1 for none. Elsewhere: nothing. */
 void ui_sync_view(int view);
+#ifdef GBADS_BENCH /* (the 3DS port's test bench, 3ds/bench/: a new script from tick 0, and the game's logo made before its timing) */
+void ui_script_restart(const char* path);
+void ui_logo_prepare(const Config* c, const char* rom);
+#endif
 bool ui_script_quiet(void);
 /* an input script is running (tests: frame-exact, so nothing may run frames on its own) */
 bool ui_scripted(void);
@@ -175,6 +181,15 @@ bool ui_upscaling(void);
 int ui_filter_fit(int filter);
 const char* ui_filter_note(int filter, bool* grey);
 void ui_image_pixels(int screen, SDL_Texture* const* texPerView, int w, int h, const char* mode, int lcd);
+/* A part (src, in its pixels) of a per-view texture laid over a picture at dst (the picture's pixels), nearest and
+ * alpha blended: ui_image_pixels_over's pictures made of a backdrop and pieces the GPU puts on it. */
+typedef struct {
+	SDL_Texture* const* tex;
+	SDL_Rect src, dst;
+} UiLayer;
+bool ui_pixels_over_ok(int screen, int w, int h, const char* mode, int lcd);
+void ui_image_pixels_over(int screen, SDL_Texture* const* texPerView, int w, int h, const char* mode, int lcd, const UiLayer* layers,
+                          int nLayers);
 /* Where ui_image_pixels puts a w x h image on a screen (screen-local coords). */
 SDL_Rect ui_image_rect(int screen, int w, int h, const char* mode);
 void ui_fill(int screen, SDL_Rect local, SDL_Color c);
@@ -183,6 +198,8 @@ void ui_clip(int screen, const SDL_Rect* clip);
 /* SDL_UpdateTexture (whole texture) that ui.c notices: use it for anything
  * drawn on the screens, so the second screen on Android redraws. */
 void ui_update_texture(SDL_Texture* t, const void* px, int pitch);
+/* Only rows y0 .. y0 + rows - 1 of it (px is still the whole picture). */
+void ui_update_texture_rows(SDL_Texture* t, const void* px, int pitch, int y0, int rows);
 /* ui_update_texture for the interface's own pictures: not colour-corrected */
 void ui_update_texture_plain(SDL_Texture* t, const void* px, int pitch);
 /* Colour correction for everything given to ui_update_texture (the game's
@@ -196,6 +213,8 @@ void ui_shader(int sh);
 void ui_shader_setting(void); /* a game session is over: Display > Shader is the pattern again */
 /* One colour through it (for tests and the second screen's own grey) */
 uint32_t ui_color_correct(uint32_t abgr);
+/* whether pictures are going through that table (a picture handed over as RGB565 can't) */
+bool ui_color_correct_on(void);
 /* Filled box with rounded corners (radius in pixels). */
 void ui_fill_round(int screen, SDL_Rect local, SDL_Color c, int radius);
 /* the menus' buttons: a raised key (see ui.c), in the dark or light theme */
@@ -213,6 +232,9 @@ void ui_accent(const char* id);              /* by its name in the config ("purp
 SDL_Color ui_accent_color(int role);
 void ui_rumble(float level); /* the motor's level now, 0..1 (rumble_strength already in it); called every frame, cheap */
 void ui_rumble_pulse(float level, int ms); /* a short buzz, to feel a setting's strength */
+/* One command for one pulse that runs out by itself: nothing refreshes or stops it, and ui_rumble(0) after it sends
+ * nothing (WarioWare: Twisted!, WWT-11) */
+void ui_rumble_once(float level, int ms);
 void ui_brightness(int top, int bottom); /* each screen's brightness, 20..100: dims this app's picture only */
 bool ui_theme_light(void);
 SDL_Color ui_key_ink(void);          /* text and icons on a key */
@@ -310,7 +332,7 @@ const char* ui_osd_text(void); /* NULL when expired */
 /* Raw controller input for the button mapper (mapper.c): queued from
  * ui_events while capturing. kind: 'b' button down, 'h' hat (value: the
  * SDL_HAT_* direction), 'a' axis motion (value), 'k' a key (index: its
- * scancode; keys can't be mapped). */
+ * scancode; which: -1). */
 typedef struct {
 	int kind;
 	SDL_JoystickID which;
@@ -325,6 +347,13 @@ void ui_reopen_pads(void);
 /* The controller with this GUID has a mapping made with the button mapper
  * (by position, so Android's label-based A/B swap doesn't apply to it). */
 void ui_mapped_by_user(const char* guid);
+/* Keyboard keys set with the button mapper (issue #87), kept in keys.txt:
+ * where; the button a mapping name stands for (-1: none a key can be);
+ * (re)load them; any key held now. */
+void ui_key_file(char* out, size_t n);
+int ui_key_button(const char* name);
+void ui_load_keys(void);
+bool ui_keys_held(void);
 
 extern volatile int uiQuit; /* set by signals */
 

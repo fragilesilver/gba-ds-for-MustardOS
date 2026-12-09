@@ -1,20 +1,28 @@
 #include "logo.h"
+#include "trace.h"
 #include "emu.h"
 #include "profiles.h"
-#ifdef __ANDROID__
+#if defined(__ANDROID__) && !defined(GBADS_LIBRETRO)
 #include "android.h"
 #endif
 
+#ifndef GBADS_ARMGBA
 #include <mgba/flags.h>
 #include <mgba/core/core.h>
+#endif
 
 #include <pthread.h>
+#ifdef __3DS__
+#include <SDL.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/resource.h>
 #include <sys/stat.h>
+#ifndef _WIN32
+#include <sys/resource.h>
 #include <sys/syscall.h>
+#endif
 #include <unistd.h>
 
 #pragma GCC diagnostic push
@@ -34,6 +42,13 @@ static volatile bool cancelAll;
  * whose own logo is ready): only the worker's extraction stops, not one a
  * game's start runs itself (ui_game_prepare). */
 static volatile bool cancelJob;
+#ifdef __3DS__
+static volatile Uint32 holdUntil; /* the list's in use until this tick (logo_hold) */
+static volatile bool jobWanted;   /* the job running is one a game waits for */
+static bool held(void) {
+	return (Sint32) (holdUntil - SDL_GetTicks()) > 0;
+}
+#endif
 #ifdef __wasi__
 static bool onWorker; /* (no threads there) */
 #else
@@ -43,15 +58,24 @@ static bool stopped(void) {
 	return cancelAll || (onWorker && cancelJob);
 }
 
+/* One frame of a logo's run. On the 3DS a background job stands still while the list's in use (logo_hold). */
+static void job_frame(Emu* e, uint32_t keys) {
+#ifdef __3DS__
+	while (onWorker && !jobWanted && held() && !stopped()) SDL_Delay(20);
+#endif
+	emu_frame(e, keys);
+}
+
 static void layers(Emu* e, int only) {
-	for (int i = 0; i < NLAYERS; ++i) e->core->enableVideoLayer(e->core, i, only == -2 || i == only);
+	emu_layers(e, only == -2 ? 0x1F : only < 0 ? 0 : 1u << only);
 }
 
 /* several layers at once (bit i: BG i, bit 4: sprites) */
 static void layer_set(Emu* e, unsigned mask) {
-	for (int i = 0; i < NLAYERS; ++i) e->core->enableVideoLayer(e->core, i, (mask >> i) & 1);
+	emu_layers(e, mask);
 }
 
+static bool openFailed; /* the last extraction didn't get as far as running the game */
 /* the profile's sprites to leave out, for the render that follows */
 static void logo_hide(Emu* e, const LogoSpec* L) {
 	int n = 0;
@@ -175,15 +199,32 @@ int logo_print_check(const char* gameCode, const uint8_t* rgba, int w, int h, in
 /* want: the ROM's CRC32 as played must be this known mod's, or (0) not a known
  * mod's (GEN-20); NULL: any ROM */
 static bool extract(const char* romPath, const char* gameCode, const char* outPng, const uint32_t* want) {
-	const MapProfile* p = profile_find(gameCode);
+	/* The game's own profile, not the one being played's (issue #123): profile_find
+	 * gives the profile profile_set_rom rewrites each time a game starts (a romhack's
+	 * addresses, a colour patch's colours), which a game started while this job runs
+	 * would change under it. Nothing a logo uses is in what it rewrites: a colour
+	 * swap changes probes, glyphs, recolour, tab colours, bgColor and rate.text,
+	 * never the LogoSpec, and a romhack's own logo is in logoFor, picked below by
+	 * this job's own ROM's CRC32. */
+	const MapProfile* p = profile_find_stable(gameCode);
 	if (!p) return false;
 	Emu e;
 	/* a game whose logos are per ROM file: the file's own logo, whatever
 	 * patch is beside it or switched on (a patched game shows its base's) */
 	if (p->logoPerRom) emu_open_unpatched(true);
+#ifdef __3DS__
+	void emu_read_cancel(const volatile bool* flag);
+	emu_read_cancel(&cancelJob);
+#endif
 	bool opened = emu_open(&e, romPath, NULL, false);
+#ifdef __3DS__
+	emu_read_cancel(NULL);
+#endif
 	if (p->logoPerRom) emu_open_unpatched(false);
-	if (!opened) return false;
+	if (!opened) {
+		openFailed = true;
+		return false;
+	}
 	/* this ROM's recipe (a romhack's own, by its CRC32 as played: the file's
 	 * for a game whose logos are per ROM file, which never uses a patched
 	 * copy (a patched game is the base game: it uses the base's logo, from
@@ -211,16 +252,16 @@ static bool extract(const char* romPath, const char* gameCode, const char* outPn
 	}
 	for (int k = 0; k < 2 && patchOk && L->patch[k].addr; ++k) {
 		const RomPatch* r = &L->patch[k];
-		for (int i = 0; i < r->len; ++i) e.core->rawWrite8(e.core, r->addr + i, -1, r->bytes[i]);
+		for (int i = 0; i < r->len; ++i) emu_write8(&e, r->addr + i, r->bytes[i]);
 	}
 
 	for (int i = 0; i < 24 && L->steps[i].frames && !stopped(); ++i) {
-		for (int f = 0; f < L->steps[i].frames && !stopped(); ++f) emu_frame(&e, L->steps[i].keys);
+		for (int f = 0; f < L->steps[i].frames && !stopped(); ++f) job_frame(&e, L->steps[i].keys);
 	}
-	for (int f = 0; f < L->wait && !stopped(); ++f) emu_frame(&e, 0);
+	for (int f = 0; f < L->wait && !stopped(); ++f) job_frame(&e, 0);
 	if (L->pressStart) {
-		for (int f = 0; f < 4; ++f) emu_frame(&e, K_START);
-		for (int f = 0; f < L->wait2 && !stopped(); ++f) emu_frame(&e, 0);
+		for (int f = 0; f < 4; ++f) job_frame(&e, K_START);
+		for (int f = 0; f < L->wait2 && !stopped(); ++f) job_frame(&e, 0);
 	}
 	if (stopped()) {
 		emu_close(&e);
@@ -238,27 +279,30 @@ static bool extract(const char* romPath, const char* gameCode, const char* outPn
 		return false;
 	}
 	emu_state_save(&e, st);
+	/* (a pixel of the logo's layer the backdrop's colour is still the
+	 * logo's: Sonic Advance 3's white glow on white) */
+	emu_mark_backdrop(&e, true);
 	/* Layer switches only take effect when the display registers are
 	 * written; loading the state after setting them rewrites the registers
 	 * (some titles, e.g. Circle of the Moon JP, never rewrite them). */
 	layers(&e, -1); /* backdrop only */
 	emu_state_load(&e, st);
 	emu_frame(&e, 0);
-	memcpy(back, e.fb, GBA_W * GBA_H * 4);
+	memcpy(back, emu_fb(&e), GBA_W * GBA_H * 4);
 	if (L->mask) layers(&e, -2); /* a mask cuts the logo out of the whole picture */
 	else if (L->layers) layer_set(&e, L->layers); /* a logo over several layers (FFTA: its shadow) */
 	else layers(&e, L->layer);
 	emu_state_load(&e, st);
 	logo_hide(&e, L);
 	emu_frame(&e, 0);
-	memcpy(fg, e.fb, GBA_W * GBA_H * 4);
+	memcpy(fg, emu_fb(&e), GBA_W * GBA_H * 4);
 	if (!L->mask && L->layers && L->objMaxY > 0 && L->objMaxY < GBA_H) {
 		/* below objMaxY, the BG layers without the sprites (Summon Night:
 		 * its PRESS START BUTTON is a sprite across the sword's hilt) */
 		layer_set(&e, L->layers & ~0x10u);
 		emu_state_load(&e, st);
 		emu_frame(&e, 0);
-		memcpy(fg + L->objMaxY * GBA_W, e.fb + L->objMaxY * GBA_W, (size_t) (GBA_H - L->objMaxY) * GBA_W * 4);
+		memcpy(fg + L->objMaxY * GBA_W, emu_fb(&e) + L->objMaxY * GBA_W, (size_t) (GBA_H - L->objMaxY) * GBA_W * 4);
 	}
 	if (!L->mask && L->layers && L->lowFrom > 0 && L->lowFrom < GBA_H) {
 		/* from lowFrom down, only lowLayers (Sonic Pinball Party: its
@@ -267,7 +311,7 @@ static bool extract(const char* romPath, const char* gameCode, const char* outPn
 		emu_state_load(&e, st);
 		logo_hide(&e, L);
 		emu_frame(&e, 0);
-		memcpy(fg + L->lowFrom * GBA_W, e.fb + L->lowFrom * GBA_W, (size_t) (GBA_H - L->lowFrom) * GBA_W * 4);
+		memcpy(fg + L->lowFrom * GBA_W, emu_fb(&e) + L->lowFrom * GBA_W, (size_t) (GBA_H - L->lowFrom) * GBA_W * 4);
 	}
 	emu_hide_sprites(&e, NULL, 0);
 	layers(&e, -2);
@@ -309,6 +353,10 @@ static bool extract(const char* romPath, const char* gameCode, const char* outPn
 			uint32_t c = fg[y * GBA_W + x];
 			bool clear = inMask ? !inMask[y * GBA_W + x] : c == back[y * GBA_W + x];
 			if (L->blackIsClear && (c & 0xFF) < 24 && ((c >> 8) & 0xFF) < 24 && ((c >> 16) & 0xFF) < 24) clear = true;
+			for (int h = 0; h < 2; ++h) {
+				const typeof(L->holes[0])* hb = &L->holes[h];
+				if (hb->x1 > hb->x0 && x >= hb->x0 && x <= hb->x1 && y >= hb->y0 && y <= hb->y1) clear = true;
+			}
 			if (!clear) opaque[y * GBA_W + x] = 1;
 		}
 	}
@@ -492,9 +540,17 @@ static bool extract(const char* romPath, const char* gameCode, const char* outPn
 			free(inMask);
 			return false;
 		}
+		/* (the temporary file is this process's and this copy of the code's
+		 * own: two copies of a libretro core, RetroArch's run-ahead one, can
+		 * make the same logo at once; outPng only ever appears whole) */
 		char tmp[1100];
-		snprintf(tmp, sizeof(tmp), "%s.tmp", outPng);
+#ifdef __wasi__
+		snprintf(tmp, sizeof(tmp), "%s.%lx.tmp", outPng, (unsigned long) (uintptr_t) &cancelAll);
+#else
+		snprintf(tmp, sizeof(tmp), "%s.%ld-%lx.tmp", outPng, (long) getpid(), (unsigned long) (uintptr_t) &cancelAll);
+#endif
 		ok = rgba && stbi_write_png(tmp, w, h, 4, rgba, w * 4) && rename(tmp, outPng) == 0;
+		if (!ok) unlink(tmp);
 		free(rgba);
 		fprintf(stderr, "logo: %s %dx%d -> %s\n", gameCode, w, h, ok ? outPng : "write failed");
 		if (ok) failed_mark(outPng, false);
@@ -511,6 +567,26 @@ static bool extract(const char* romPath, const char* gameCode, const char* outPn
 
 bool logo_extract(const char* romPath, const char* gameCode, const char* outPng) {
 	return extract(romPath, gameCode, outPng, NULL);
+}
+
+uint32_t logo_mod_crc(const char* code, uint32_t romCrc) {
+	const MapProfile* prof = profile_find(code);
+	return prof && !prof->logoPerRom && profile_known_mod(code, romCrc) ? romCrc : 0;
+}
+
+void logo_cache_path(const char* stateDir, const char* code, uint32_t romCrc, uint32_t fileCrc, char* out, size_t n) {
+	const MapProfile* prof = profile_find(code);
+	if (prof && prof->logoPerRom && fileCrc) {
+		snprintf(out, n, "%s/logos/%.4s-%08X.png", stateDir, code, fileCrc);
+		return;
+	}
+	uint32_t mod = logo_mod_crc(code, romCrc);
+	char key[16];
+	if (mod) snprintf(key, sizeof(key), "%.4s-%08X", code, mod);
+	else snprintf(key, sizeof(key), "%.4s", code);
+	const LogoSpec* spec = profile_logo_spec(prof, mod); /* (a known mod's own recipe, if it has one) */
+	if (spec && spec->rev) snprintf(out, n, "%s/logos/%s-r%d.png", stateDir, key, spec->rev);
+	else snprintf(out, n, "%s/logos/%s.png", stateDir, key);
 }
 
 /* ------------------------------------------------------------ queue */
@@ -537,10 +613,31 @@ static bool exists(const char* p) {
 	return stat(p, &st) == 0;
 }
 
+#ifdef __3DS__
+/* A logo that couldn't be made is noted beside where it would be, so the
+ * console doesn't run the game's title screen again at every start. */
+static void none_path(const char* out, char* p, size_t n) {
+	snprintf(p, n, "%s.none", out);
+}
+#endif
+
 /* False: called off (logo_yield), the job kept for later. */
 static bool do_job(Job* j) {
 	if (!exists(j->out)) {
+#ifdef __3DS__
+		Uint32 t0 = SDL_GetTicks();
+		openFailed = false;
+		bool ok = extract(j->rom, j->code, j->out, &j->crc);
+		fprintf(stderr, "logo: %s %s after %u ms\n", j->code, ok ? "made" : stopped() ? "stopped" : "not made", (unsigned) (SDL_GetTicks() - t0));
+		if (!ok && !stopped() && !openFailed) {
+			char none[1100];
+			none_path(j->out, none, sizeof(none));
+			FILE* f = fopen(none, "w");
+			if (f) fclose(f);
+		}
+#else
 		extract(j->rom, j->code, j->out, &j->crc);
+#endif
 		if (onWorker && cancelJob && !exists(j->out)) return false;
 	}
 	free(j);
@@ -563,8 +660,19 @@ static Job* take_job(void) {
 static void run_job(Job* j) {
 	snprintf(current, sizeof(current), "%s", j->code);
 	cancelJob = false;
+#ifdef __3DS__
+	jobWanted = j->urgent;
+#endif
 	pthread_mutex_unlock(&qlock);
+	double tJob = trace_ms();
+	char jobCode[8];
+	snprintf(jobCode, sizeof(jobCode), "%.4s", j->code); /* (do_job frees the job when it is done) */
+	const bool jobUrgent = j->urgent;
 	bool done = do_job(j);
+	if (traceOn && done) {
+		trace("logo: %s extraction took %.0f ms%s", jobCode, trace_ms() - tJob, jobUrgent ? " (asked for by the game being played)" : "");
+		TRACE_ADD("logo.extract_ms", trace_ms() - tJob);
+	}
 	pthread_mutex_lock(&qlock);
 	current[0] = 0;
 	cancelJob = false;
@@ -583,16 +691,25 @@ static void run_job(Job* j) {
 
 static void* worker(void* arg) {
 	(void) arg;
+	trace_thread("gbads-logo");
 	/* background work: let the game (and its audio) have the CPU first */
-#ifndef __wasi__
+#if !defined(__wasi__) && !defined(_WIN32) && !defined(__APPLE__) /* (a thread of its own: Linux; macOS and Windows keep the default) */
 	setpriority(PRIO_PROCESS, (id_t) syscall(SYS_gettid), 19);
 #endif
-#ifdef __ANDROID__
+#if defined(__ANDROID__) && !defined(GBADS_LIBRETRO)
 	android_pin_worker_thread("logo extraction");
 #endif
 	onWorker = true;
 	pthread_mutex_lock(&qlock);
 	while (!stopping) {
+#ifdef __3DS__
+		if (held() && !(queue && queue->urgent)) { /* (a job waits to start, too: it begins by reading its ROM) */
+			pthread_mutex_unlock(&qlock);
+			SDL_Delay(50);
+			pthread_mutex_lock(&qlock);
+			continue;
+		}
+#endif
 		Job* j = take_job();
 		if (!j) {
 			pthread_cond_wait(&qcond, &qlock);
@@ -718,7 +835,14 @@ void logo_step(void) {
 
 void logo_request(const char* romPath, const char* gameCode, uint32_t crc, const char* outPng) {
 	if (exists(outPng)) return;
-	const MapProfile* p = profile_find(gameCode);
+#ifdef __3DS__
+	{
+		char none[1100];
+		none_path(outPng, none, sizeof(none));
+		if (exists(none)) return;
+	}
+#endif
+	const MapProfile* p = profile_find_stable(gameCode); /* (as extract's) */
 	if (!p || (!p->logo.wait && !p->logo.steps[0].frames)) return;
 	enqueue(romPath, gameCode, crc, outPng);
 }
@@ -742,6 +866,9 @@ void logo_front(const char* gameCode, bool urgent) {
 		queue = mine;
 		pthread_cond_signal(&qcond);
 	}
+#ifdef __3DS__
+	if (urgent && !strncmp(current, gameCode, 4)) jobWanted = true;
+#endif
 	pthread_mutex_unlock(&qlock);
 }
 
@@ -764,6 +891,12 @@ void logo_pause(bool on) {
 	pthread_cond_signal(&qcond);
 	pthread_mutex_unlock(&qlock);
 }
+
+#ifdef __3DS__
+void logo_hold(unsigned ms) {
+	if (!paused) holdUntil = SDL_GetTicks() + ms;
+}
+#endif
 
 void logo_progress(int* done, int* total) {
 	pthread_mutex_lock(&qlock);
@@ -789,5 +922,14 @@ void logo_shutdown(void) {
 	pthread_cond_signal(&qcond);
 	pthread_mutex_unlock(&qlock);
 	if (running) pthread_join(thread, NULL);
+	/* (as at the start: a libretro core's retro_init can follow, in the same
+	 * process, and ask again) */
+	pthread_mutex_lock(&qlock);
 	running = false;
+	stopping = false;
+	free(tried);
+	tried = NULL;
+	nTried = capTried = 0;
+	pthread_mutex_unlock(&qlock);
+	cancelAll = false;
 }

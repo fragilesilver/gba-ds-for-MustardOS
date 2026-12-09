@@ -12,7 +12,12 @@
 
 typedef struct MapCapture MapCapture;
 
+#ifdef __3DS__
+/* (each frame is kept three times over, 150 KiB a time: sixteen were 7 MiB of a 41 MiB heap) */
+#define MAP_MAX_FRAMES 4
+#else
 #define MAP_MAX_FRAMES 16
+#endif
 
 typedef struct MapResult {
 	bool ok;
@@ -45,6 +50,9 @@ bool mapcap_request(MapCapture* mc, Emu* live);
 void mapcap_set_alt(int on);
 int mapcap_alt_view(void);
 bool mapcap_busy(MapCapture* mc);
+/* What every capture has taken so far (the one running included, up to now), in microseconds and shadow-core frames:
+ * sums that wrap (the bench's columns take differences). The game thread's, which owns the capture. */
+void mapcap_work_totals(uint32_t* us, uint32_t* frames);
 /* Calls off the capture running, if any (the game moved on: a newer one's
  * wanted): it stops at once and publishes nothing; mapcap_busy is false
  * again as soon as it has. */
@@ -59,6 +67,11 @@ int mapcap_failures(MapCapture* mc, const char** why);
 /* Cheap check on the live core: is this a moment where capturing makes sense?
  * (in gameplay, not in a menu). Profiles without a check return true. */
 bool mapcap_live_ok(MapCapture* mc, Emu* live);
+/* GEN-14, ONPRESS: the live game has another view right now (the profile's altHere; with two pause pages,
+ * in play and not paused; else always) */
+bool mapcap_alt_here(MapCapture* mc, Emu* live);
+/* paused on one of a profile's two pause pages (MF-6, MZM-6) */
+bool mapcap_paused_page(MapCapture* mc, Emu* live);
 /* The game is back on its title / file menus (profiles without a check: never). */
 bool mapcap_in_menu(MapCapture* mc, Emu* live);
 

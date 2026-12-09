@@ -1,4 +1,5 @@
 #include "library.h"
+#include "trace.h"
 #include "android.h"
 #include "paths.h"
 #include "profiles.h"
@@ -48,6 +49,7 @@ typedef struct {
 	PatchChoice patchOn; /* the ones switched on in its patches folder */
 	bool fav;            /* a favorite: listed first, whatever the sort */
 	long long played;    /* when it was last started (seconds), 0: never */
+	signed char custom;  /* 3DS: whether it has a logo of the player's own or a scraped one: 0 not asked yet, 1 no, 2 yes */
 } GameEntry;
 
 static GameEntry* games;
@@ -260,6 +262,8 @@ static void code_cache_load(const Config* cfg) {
 	}
 }
 
+static bool codeCacheAll;      /* every entry written, not only the ones this scan met (a save part-way) */
+static const Config* scanCfg;  /* (set by scan) */
 static void code_cache_save(const Config* cfg) {
 	bool unused = false;
 	for (int i = 0; i < nCodeCache; ++i) unused |= !codeCache[i].used;
@@ -269,7 +273,7 @@ static void code_cache_save(const Config* cfg) {
 	FILE* f = fopen(path, "w");
 	if (!f) return;
 	for (int i = 0; i < nCodeCache; ++i) {
-		if (codeCache[i].used) fprintf(f, "%lld %lld %s %s\n", codeCache[i].size, codeCache[i].mtime, codeCache[i].code, codeCache[i].path);
+		if (codeCache[i].used || codeCacheAll) fprintf(f, "%lld %lld %s %s\n", codeCache[i].size, codeCache[i].mtime, codeCache[i].code, codeCache[i].path);
 	}
 	fclose(f);
 }
@@ -302,6 +306,18 @@ static bool game_code(const char* path, const struct stat* st, char code[5]) {
 		code_cache_add(&n);
 	}
 	codeCacheDirty = true;
+#ifdef __3DS__
+	/* (kept as it goes: a first reading of a large folder that's cut
+	 * short isn't started over) */
+	static int unsaved;
+	if (++unsaved >= 100 && scanCfg) {
+		unsaved = 0;
+		codeCacheAll = true;
+		code_cache_save(scanCfg);
+		codeCacheAll = false;
+		codeCacheDirty = true;
+	}
+#endif
 	return true;
 }
 
@@ -344,7 +360,9 @@ static void dir_note(const char* d, const struct stat* st) {
 
 static bool dir_seen(const char* d, const struct stat* st) {
 	for (int i = 0; i < nSeenDirs; ++i) {
-		if (seenDirs[i].mtime >= 0 && seenDirs[i].dev == st->st_dev && seenDirs[i].ino == st->st_ino) return true;
+		if (seenDirs[i].mtime < 0) continue;
+		/* (a system that gives folders no inode numbers, as the 3DS's SD card: by name) */
+		if (!st->st_ino ? !strcmp(seenDirs[i].path, d) : seenDirs[i].dev == st->st_dev && seenDirs[i].ino == st->st_ino) return true;
 	}
 	return false;
 }
@@ -404,6 +422,39 @@ static void strip_tags(char* name) {
 	if (out[0]) strcpy(name, out);
 }
 
+#ifdef __3DS__
+#include "host.h"
+#endif
+#ifdef __3DS__
+/* The state folder's list, read once a scan: which games have a patch choice
+ * kept there is answered from it, not by asking the SD card for each game. */
+static HostEntry* stateList;
+static int stateCount;
+/* The folder being scanned's list (NULL outside a scan) */
+static const HostEntry* dirList;
+static int dirCount;
+
+static bool listed(const HostEntry* list, int count, const char* name) {
+	for (int i = 0; i < count; ++i) {
+		if (!strcasecmp(list[i].name, name)) return true;
+	}
+	return false;
+}
+
+/* Is there a patch file beside this game (its name with a patch's ending)? */
+static bool patch_listed(const HostEntry* list, int count, const char* file) {
+	static const char* const exts[] = { ".ips", ".ups", ".bps" };
+	char name[300];
+	const char* dot = strrchr(file, '.');
+	int stem = dot ? (int) (dot - file) : (int) strlen(file);
+	for (int i = 0; i < 3; ++i) {
+		snprintf(name, sizeof(name), "%.*s%s", stem, file, exts[i]);
+		if (listed(list, count, name)) return true;
+	}
+	return false;
+}
+#endif
+
 /* Its patches (GEN-9): beside it, and the ones switched on in its folder;
  * their sizes and times (and the choice's) in its ROM checksum's key.
  * `file` is the ROM's file name. */
@@ -413,7 +464,12 @@ static void entry_patches(const Config* cfg, GameEntry* g, const char* file, lon
 	g->patch[0] = 0;
 	char pp[1100];
 	struct stat ps;
+#ifdef __3DS__
+	/* (in a scan, from the folder's list: asking the SD card for each game takes the 3DS a while) */
+	if ((!dirList || patch_listed(dirList, dirCount, file)) && patch_find(g->path, pp, sizeof(pp)) && stat(pp, &ps) == 0) {
+#else
 	if (patch_find(g->path, pp, sizeof(pp)) && stat(pp, &ps) == 0) {
+#endif
 		snprintf(g->patch, sizeof(g->patch), "%s", patch_name(pp));
 		g->size += (long long) ps.st_size;
 		if ((long long) ps.st_mtime > g->mtime) g->mtime = (long long) ps.st_mtime;
@@ -424,7 +480,15 @@ static void entry_patches(const Config* cfg, GameEntry* g, const char* file, lon
 	char* dot = strrchr(base, '.');
 	if (dot) *dot = 0;
 	snprintf(gpx.patches, sizeof(gpx.patches), "%s/%s.patches", cfg->stateDir, base);
+#ifdef __3DS__
+	{
+		char choice[300];
+		snprintf(choice, sizeof(choice), "%s.patches", base);
+		if (!dirList || listed(stateList, stateCount, choice)) patch_choice_load(gpx.patches, &g->patchOn);
+	}
+#else
 	patch_choice_load(gpx.patches, &g->patchOn);
+#endif
 	if (g->patchOn.nOn) {
 		char dir[1024], pf[1400];
 		patch_folder(cfg, g->path, g->code, dir, sizeof(dir), false);
@@ -456,6 +520,35 @@ static void scan_dir(Config* cfg, const char* d, int depth) {
 		fprintf(stderr, "library: %s already listed\n", d);
 		return;
 	}
+#ifdef __3DS__
+	/* The folder's list in one go, with each file's size (host_read_dir):
+	 * asking the SD card about them one at a time takes the 3DS minutes
+	 * for a large folder. */
+	HostEntry* list = NULL;
+	Uint32 listT = SDL_GetTicks();
+	int count = host_read_dir(d, &list);
+	fprintf(stderr, "library: %s: %d entries listed in %u ms\n", d, count, SDL_GetTicks() - listT);
+	if (count < 0) {
+		if (depth == 0) fprintf(stderr, "library: cannot open %s\n", d);
+		dir_note(d, NULL);
+		return;
+	}
+	dir_note(d, &ds);
+	dirList = list, dirCount = count;
+	struct dirent entry;
+	struct dirent* de = &entry;
+	for (int li = 0; li < count; ++li) {
+		snprintf(de->d_name, sizeof(de->d_name), "%s", list[li].name);
+		if (de->d_name[0] == '.') continue;
+		++scanFiles;
+		scan_progress();
+		char full[1024];
+		snprintf(full, sizeof(full), "%s/%s", d, de->d_name);
+		struct stat st;
+		memset(&st, 0, sizeof(st));
+		st.st_mode = list[li].dir ? S_IFDIR : S_IFREG;
+		st.st_size = (off_t) list[li].size;
+#else
 	DIR* dir = opendir(d);
 	if (!dir) {
 		if (depth == 0) fprintf(stderr, "library: cannot open %s\n", d);
@@ -476,10 +569,14 @@ static void scan_dir(Config* cfg, const char* d, int depth) {
 #endif
 		struct stat st;
 		if (stat(full, &st) != 0) continue;
+#endif
 		if (S_ISDIR(st.st_mode)) {
 			if (depth < 3 && strcasecmp(de->d_name, "images") && strcasecmp(de->d_name, "videos") &&
 			    strcasecmp(de->d_name, "manuals")) {
 				scan_dir(cfg, full, depth + 1);
+#ifdef __3DS__
+				dirList = list, dirCount = count; /* (back to this folder's) */
+#endif
 			}
 			continue;
 		}
@@ -510,17 +607,26 @@ static void scan_dir(Config* cfg, const char* d, int depth) {
 		games = grown;
 		games[nGames++] = g;
 	}
+#ifdef __3DS__
+	free(list);
+	dirList = NULL, dirCount = 0;
+#else
 	closedir(dir);
+#endif
 }
 
 /* The region letter that ends a game code: E USA, J Japan, F France,
- * D Germany; P and the other European letters Europe. */
+ * D Germany, I Italy, H the Netherlands, S Spain; P and the other European
+ * letters (X, Y, Z, U: releases for several countries) Europe. */
 static int region_flag(char c) {
 	if (c == 'E') return BRAND_FLAG_US;
 	if (c == 'J') return BRAND_FLAG_JP;
 	if (c == 'F') return BRAND_FLAG_FR;
 	if (c == 'D') return BRAND_FLAG_DE;
-	if (c && strchr("PSIHXYZU", c)) return BRAND_FLAG_EU; /* (D and F: above) */
+	if (c == 'I') return BRAND_FLAG_IT;
+	if (c == 'H') return BRAND_FLAG_NL;
+	if (c == 'S') return BRAND_FLAG_ES;
+	if (c && strchr("PXYZU", c)) return BRAND_FLAG_EU; /* (D, F, I, H and S: above) */
 	return -1;
 }
 
@@ -589,6 +695,7 @@ static uint32_t rom_crc_read(const char* path, char files[][1024], int nFiles, i
 
 static void* rom_crc_worker(void* arg) {
 	(void) arg;
+	trace_thread("gbads-romcrc");
 #ifndef __wasi__
 	setpriority(PRIO_PROCESS, (id_t) syscall(SYS_gettid), 19); /* (background work: the game first) */
 #endif
@@ -654,6 +761,12 @@ static void rom_crc_save(const Config* cfg) {
  * dumps to check it against). */
 static bool game_crc(const GameEntry* g, uint32_t* crc, int* patch) {
 	if (!g->supported && !profile_code_is_gb(g->code)) return false;
+#ifdef __3DS__
+	/* Not on the console: it means reading each game whole off the SD card,
+	 * with a second copy of it in memory the game then has no room beside. */
+	(void) crc, (void) patch;
+	return false;
+#endif
 	pthread_mutex_lock(&crcLock);
 	RomCrc* c = rom_crc_find(g->path, g->size, g->mtime);
 	bool have = c != NULL;
@@ -776,6 +889,13 @@ static void scan(Config* cfg) {
 	code_cache_load(cfg);
 	rom_crc_load(cfg);
 	crcCfg = cfg;
+	scanCfg = cfg;
+#ifdef __3DS__
+	free(stateList);
+	stateList = NULL;
+	stateCount = host_read_dir(cfg->stateDir, &stateList);
+	if (stateCount < 0) stateCount = 0;
+#endif
 	for (char* d = strtok_r(dirs, ":", &save); d; d = strtok_r(NULL, ":", &save)) {
 		scan_dir(cfg, d, 0);
 		scan_siblings(cfg, d);
@@ -796,7 +916,12 @@ static void scan(Config* cfg) {
 			}
 		}
 	}
-	for (int i = 0; i < nGames; ++i) ui_logo_queue(cfg, games[i].path, games[i].code, known_crc(&games[i]));
+	for (int i = 0; i < nGames; ++i) {
+#ifdef __3DS__
+		logo_hold(LOGO_HOLD_MS); /* (the first logo starts once the list is up and left alone) */
+#endif
+		ui_logo_queue(cfg, games[i].path, games[i].code, known_crc(&games[i]));
+	}
 	scanned = true;
 	snprintf(scannedRomDir, sizeof(scannedRomDir), "%s", cfg->romDir);
 	scannedShowAll = cfg->showAll;
@@ -867,18 +992,32 @@ static void load_thumbs(Config* cfg, int idx) {
 	thumbFor = idx;
 	free_thumbs();
 	if (idx < 0 || idx >= nGames) return;
+	char thumb[1100];
+	bool loadLogo = true;
+	thumbMod = logo_mod_of(&games[idx]);
+#ifdef __3DS__
+	/* Each file asked after is a wait on the SD card: just the resume picture's, and the logo only when it's shown
+	 * (an extracted one never is, GEN-25), asking once per game whether it has one of the player's own. */
+	game_thumb_path(cfg, games[idx].path, thumb, sizeof(thumb));
+	if (cfg->customLogos != CL_OFF && !games[idx].custom)
+		games[idx].custom = ui_logo_custom(cfg, games[idx].path, games[idx].code) ? 2 : 1;
+	thumbCustom = cfg->customLogos != CL_OFF && games[idx].custom == 2;
+	const MapProfile* prof = profile_find(games[idx].code);
+	loadLogo = thumbCustom || (prof && prof->logoPerRom); /* (those ask for the ROM file's checksum, their logo's name) */
+#else
 	GamePaths gp;
 	game_paths(cfg, games[idx].path, &gp);
-	thumbMod = logo_mod_of(&games[idx]);
+	snprintf(thumb, sizeof(thumb), "%s", gp.thumb);
 	thumbCustom = cfg->customLogos != CL_OFF && ui_logo_custom(cfg, games[idx].path, games[idx].code);
-	if (ui_load_logo(cfg, games[idx].path, games[idx].code, known_crc(&games[idx]), logoTex, &logoW, &logoH,
-	                 &logoPixel)) {
+#endif
+	if (loadLogo && ui_load_logo(cfg, games[idx].path, games[idx].code, known_crc(&games[idx]), logoTex, &logoW, &logoH,
+	                             &logoPixel)) {
 		/* drawn at a fixed height rather than a whole-number scale, so filter it */
 		for (int v = 0; v < 2; ++v) {
 			if (logoTex[v]) SDL_SetTextureScaleMode(logoTex[v], SDL_ScaleModeLinear);
 		}
 	}
-	SDL_Surface* s = SDL_LoadBMP(gp.thumb);
+	SDL_Surface* s = SDL_LoadBMP(thumb);
 	if (s) {
 		thumbW = s->w, thumbH = s->h;
 		for (int v = 0; v < nViews; ++v) thumbTex[v] = SDL_CreateTextureFromSurface(views[v].ren, s);
@@ -1272,7 +1411,26 @@ static void draw_preview(Config* cfg, int scr, int sel) {
 		return;
 	}
 	GameEntry* g = &games[sel];
+#ifdef __3DS__
+	{
+		/* The logo and the resume picture are read off the SD card: once the
+		 * selection has rested, so that going down the list doesn't wait for
+		 * each game passed. */
+		static int restSel = -2;
+		static Uint32 restSince;
+		if (sel != restSel) restSel = sel, restSince = SDL_GetTicks();
+		if (sel != thumbFor && SDL_GetTicks() - restSince >= 250) {
+			Uint32 t0 = SDL_GetTicks();
+			load_thumbs(cfg, sel);
+			if (SDL_GetTicks() - t0 > 100) fprintf(stderr, "list: %u ms to read %s's pictures\n", (unsigned) (SDL_GetTicks() - t0), g->code);
+		} else if (sel != thumbFor) {
+			thumbFor = -2;
+			free_thumbs();
+		}
+	}
+#else
 	load_thumbs(cfg, sel);
+#endif
 	bool noteDone = false; /* (the note written under the game's name already) */
 	if ((logoTex[0] || logoTex[1]) && thumbCustom) {
 		/* the player's own or a scraped logo (GEN-11) */
@@ -1784,9 +1942,11 @@ static void draw_list(Config* cfg, int scr, int sel, int scroll) {
 	/* header drawn last so tiles scroll underneath it */
 	ui_fill(scr, (SDL_Rect) { 0, 0, r.w, g.headerH }, C_HEADER);
 	SDL_Rect sb = settings_button(scr);
-	if (storageMsg[0]) {
+	/* (a message from the game just left, such as "Couldn't load the game", or the start looked ignored) */
+	const char* osd = ui_osd_text();
+	if (osd || storageMsg[0]) {
 		char line[300];
-		fit_text(line, sizeof(line), TF_BOLD, px * 4, storageMsg, theme_button(scr).x - px * 8);
+		fit_text(line, sizeof(line), TF_BOLD, px * 4, osd ? osd : storageMsg, theme_button(scr).x - px * 8);
 		ui_font_text(scr, TF_BOLD, theme_button(scr).x / 2, g.headerH / 2, px * 4, line, C_GOLD, 0);
 	} else {
 		label_fit(scr, theme_button(scr).x / 2, g.headerH / 2, px * 5, theme_button(scr).x - px * 8, g.headerH, tr("Touch or use the D-Pad"));
@@ -1801,6 +1961,13 @@ static void draw_list(Config* cfg, int scr, int sel, int scroll) {
 /* ------------------------------------------------------------ settings */
 
 static char settingsMsg[320];
+
+/* HOME held as the list opened (the close-game hotkey, HOME + B): letting go of it isn't a press
+ * here, or it would quit GBA DS (or back out of a screen) the moment a game closed. */
+static bool homeCarried;
+static bool home_released(void) {
+	return btn_released(B_HOME) && !homeCarried;
+}
 static bool updatesOpen;   /* the Updates panel (Linux), over Settings or the game list */
 static bool updatesNotice; /* opened by an automatic check */
 static int updatesSel;
@@ -2099,8 +2266,8 @@ static const SetPage setPages[SP_SYSTEM] = {
 	{ N_("Games"), N_("Which games, names, saving"), { "show_all", "name_tags", "save_on_quit", "auto_load", "autosave_minutes", "save_backups", "battery_warn", "custom_logos", "controls_card", "quick_bar_hint" } },
 	{ N_("Display"), N_("Scale, shader, theme, color"), { "scale", "map_scale", "gb_size", "gb_scale", "gb_palette", "gb_dual", "gb_border", "gb_correction", "gb_ghosting", "gb_shader", "shader", "lcd_strength", "color_correction", "lcd_ghosting", "smooth", "theme", "accent" } },
 	{ "Screens", N_("Placement, overlays"), { "swap", "single_layout", "single_size", "peek_button", "peek_toggle", "pad_cover", "screen_match", "screen_placement", "overlays", "overlay_screens", "bezel_logo", "brightness_top", "brightness_bottom" } },
-	{ "Controls", N_("Stick, buttons, hotkeys"), { "@map", "@hotkeys", "left_stick_dpad", "ab_swap", "button_right", "button_bottom", "button_top", "button_left", "button_l", "button_r", "button_dpad_up", "button_dpad_down", "button_dpad_left", "button_dpad_right", "turbo_rate", "hotkey_states", "rumble_strength", "tilt", "pause_menu" } },
-	{ N_("Speed and sound"), N_("Rewind, fast forward"), { "show_fps", "match_display", "frame_buffer", "rewind", "rewind_seconds", "fast_forward", "ff_mute", "audio_latency", "performance" } },
+	{ "Controls", N_("Stick, buttons, hotkeys"), { "@map", "@hotkeys", "left_stick_dpad", "ab_swap", "button_right", "button_bottom", "button_top", "button_left", "button_l", "button_r", "button_dpad_up", "button_dpad_down", "button_dpad_left", "button_dpad_right", "turbo_rate", "hotkey_states", "rumble_strength", "tilt", "game_boy_player", "pause_menu" } },
+	{ N_("Speed and sound"), N_("Rewind, fast forward"), { "show_fps", "match_display", "frame_buffer", "rewind", "rewind_seconds", "fast_forward", "ff_mute", "audio_latency", "performance", "cpu_boost" } },
 	{ "Second screen", N_("The map and the logo"), { "map", "logo_background", "map_interval", "toggle", "auto_rotate", "toggle_button", "pinball_live" } },
 };
 static int setPage = SP_HOME; /* SP_HOME, a category, or SP_SYSTEM (the older panel) */
@@ -2448,7 +2615,7 @@ static bool settings_pages_input(Config* cfg, int ls) {
 	const Setting* rows[20];
 	const char* ids[20];
 	int n = setPage >= 0 && setPage < SP_SYSTEM ? page_settings(setPage, rows, ids) : 0;
-	bool back = btn_pressed(B_B) || btn_pressed(B_SELECT) || btn_released(B_HOME);
+	bool back = btn_pressed(B_B) || btn_pressed(B_SELECT) || home_released();
 	if (setPage == SP_HOME) {
 		if (btn_pressed(B_DOWN)) setSel = (setSel + 2) % 8;
 		if (btn_pressed(B_UP)) setSel = (setSel + 6) % 8;
@@ -3051,7 +3218,7 @@ static bool folders_input(Config* cfg, int ls) {
 	if (btn_pressed(B_DOWN)) foldersSel = (foldersSel + 1) % nb;
 	if (btn_pressed(B_UP)) foldersSel = (foldersSel + nb - 1) % nb;
 	if (btn_pressed(B_A) || btn_pressed(B_START)) act = ids[foldersSel];
-	if (btn_pressed(B_B) || btn_released(B_HOME)) act = FB_BACK;
+	if (btn_pressed(B_B) || home_released()) act = FB_BACK;
 	Pointer p;
 	while (ui_next_pointer(&p)) {
 		if (p.screen != ls || p.kind != 1) continue;
@@ -3330,7 +3497,7 @@ static bool updates_input(int ls) {
 		if (btn_pressed(B_UP)) updatesSel = (updatesSel + nb - 1) % nb;
 		if (btn_pressed(B_A) || btn_pressed(B_START)) act = ids[updatesSel];
 	}
-	if (btn_pressed(B_B) || btn_released(B_HOME)) {
+	if (btn_pressed(B_B) || home_released()) {
 		act = u.state == UPD_DOWNLOADING ? UB_CANCEL : u.state == UPD_AVAILABLE ? UB_LATER
 		    : u.state == UPD_INSTALLING ? -1
 #ifndef __ANDROID__
@@ -3700,11 +3867,79 @@ void library_language_ask(Config* cfg) {
 	ui_read_buttons();
 }
 
+#ifdef __ANDROID__
+/* GammaOS without Dual-Stack Display for GBA DS: its Control Center takes the
+ * second screen. Said once (issue #36), with how to turn it on; a file in the
+ * states folder says it was. */
+static void gammaos_note(Config* cfg) { /* HW-5 */
+	char mark[1100];
+	snprintf(mark, sizeof(mark), "%s/gammaos-dualstack-noted", cfg->stateDir);
+	int ds = android_gammaos_dualstack();
+	if (ds != 0) return;
+	FILE* f = fopen(mark, "r");
+	if (f) {
+		fclose(f);
+		return;
+	}
+	bool waitRelease = true;
+	Uint32 releasedAt = 0, shownAt = SDL_GetTicks();
+	for (;;) {
+		if (!ui_events()) return;
+		ui_tick();
+		ui_read_buttons();
+		Uint32 now = SDL_GetTicks();
+		bool go = false;
+		Pointer pt;
+		while (ui_next_pointer(&pt))
+			if (pt.kind == 1 && now - shownAt > 500) go = true;
+		if (waitRelease) {
+			bool any = false;
+			for (int b = 0; b < B_COUNT; ++b) any |= btnNow[b];
+			if (any) releasedAt = 0;
+			else if (!releasedAt) releasedAt = now;
+			if (releasedAt && now - releasedAt > 150) waitRelease = false;
+		} else if (btn_pressed(B_A) || btn_pressed(B_B) || btn_pressed(B_START)) go = true;
+		if (go) break;
+		ui_clear();
+		for (int scr = 0; scr < nScreens; ++scr) {
+			SDL_Rect r = screens[scr].rect;
+			float px = ui_px(scr);
+			int w = r.w * 8 / 10;
+			ui_fill(scr, (SDL_Rect) { 0, 0, r.w, r.h }, C_BG);
+			ui_label(scr, r.w / 2, r.h / 2 - px * 34, px * 6, tr("Turn on Dual-Stack Display"), C_TEXT);
+			ui_font_wrap(scr, TF_BODY, (r.w - w) / 2, r.h / 2 - px * 20, w, (int) (px * 4),
+			             tr("GammaOS shows its Control Center on the second screen unless Dual-Stack Display is on for GBA DS. "
+			                "Turn it on for GBA DS in GammaOS, then start GBA DS again to use both screens."), C_DIM);
+			ui_label(scr, r.w / 2, r.h / 2 + px * 30, px * 4, tr("A: OK"), C_TEXT);
+		}
+		ui_present();
+		SDL_Delay(15);
+	}
+	mkdirs(cfg->stateDir);
+	f = fopen(mark, "w");
+	if (f) fclose(f);
+	fprintf(stderr, "GammaOS: the Dual-Stack Display note shown (once: %s)\n", mark);
+	ui_read_buttons();
+	ui_read_buttons();
+}
+#endif
+
 bool library_run(Config* cfg, char* outPath, size_t outSize) {
+#ifdef __ANDROID__
+	android_perf_ui(true); /* (a press here asks for full speed: issue #36) */
+#endif
+	double tLib = trace_ms();
+	trace("library: opening the game list");
 	path_size(cfg->romPath); /* (the preview's room for the ROM path, GEN-21) */
 	if (!cfg->languageAsked) library_language_ask(cfg); /* (a first install, issue #92) */
+#ifdef __ANDROID__
+	gammaos_note(cfg);
+#endif
 	storage_check(cfg);
 	ui_focus_alone(false); /* (One display pixel perfect: the list and the preview, after a game that had the whole display) */
+#ifdef __3DS__
+	host_log_checkpoint(); /* (a diagnosis build: the log so far to the network) */
+#endif
 	sortMode = !strcmp(cfg->librarySort, "recent") ? 1 : 0;
 	barFocus = false;
 	barSel = sortMode;
@@ -3724,7 +3959,9 @@ bool library_run(Config* cfg, char* outPath, size_t outSize) {
 	 * can be switched in the game: GEN-9). Issue #49: a big library took a
 	 * while each time. */
 	if (library_changed(cfg)) {
+		trace("library: scanning the ROM folders");
 		scan(cfg);
+		trace_since("library: scan done", tLib);
 	} else {
 		for (int i = 0; i < nGames; ++i) {
 			struct stat st;
@@ -3735,6 +3972,7 @@ bool library_run(Config* cfg, char* outPath, size_t outSize) {
 		fprintf(stderr, "library: %d game(s), folders unchanged\n", nGames);
 		sort_games(cfg); /* (a game just played comes first in Recently played) */
 		free_tiles();
+		trace_since("library: list kept (folders unchanged)", tLib);
 	}
 	thumbFor = -2;
 
@@ -3767,6 +4005,9 @@ bool library_run(Config* cfg, char* outPath, size_t outSize) {
 	int listFrames = 0;
 #endif
 	ui_file_crc_async(true); /* (no whole-ROM reads while the list draws) */
+	bool firstListFrame = true;
+	double tWaitLogo = 0;
+	homeCarried = btnNow[B_HOME];
 	while (!quit && chosen < 0) {
 #ifdef __wasi__
 		if (listFrames++) logo_step(); /* (the web build: a logo a frame, from the list's second) */
@@ -3784,7 +4025,11 @@ bool library_run(Config* cfg, char* outPath, size_t outSize) {
 		if (logo_generation() != logoGen) { /* a logo finished extracting */
 			logoGen = logo_generation();
 			fileCrcSeen = ui_file_crc_generation();
+#ifdef __3DS__
+			if (thumbCustom) thumbFor = -2; /* (the preview shows no extracted logo, and reading it again is a wait on the SD card) */
+#else
 			thumbFor = -2;
+#endif
 			free_tiles();
 		} else if (ui_file_crc_generation() != fileCrcSeen) { /* a ROM file's checksum was worked out (its logo's name) */
 			fileCrcSeen = ui_file_crc_generation();
@@ -3796,6 +4041,7 @@ bool library_run(Config* cfg, char* outPath, size_t outSize) {
 		}
 		ui_tick();
 		ui_read_buttons();
+		if (btn_pressed(B_HOME)) homeCarried = false;
 		ra_idle(); /* sign-in answers (at start-up, or from Settings) */
 		{
 			/* GEN-19: on one display, Settings and its screens (and the update
@@ -3823,19 +4069,30 @@ bool library_run(Config* cfg, char* outPath, size_t outSize) {
 		 * (and for the one under way, so the game doesn't compete with it
 		 * for the CPU: that made the audio crackle); the rest wait for the
 		 * game list (logo_pause). */
+#ifdef __3DS__
+		{
+			/* the list in use: the logos being made wait (in the middle of a game's run too), as
+			 * they and the list share the SD card, the heap and the memory's bandwidth */
+			bool inUse = sel != prioSel || scroll != prioScroll || settingsOpen || updatesOpen;
+			for (int b = 0; b < B_COUNT && !inUse; ++b) inUse = btnNow[b];
+			if (inUse) logo_hold(LOGO_HOLD_MS);
+		}
+#endif
 		if (sel != prioSel || scroll != prioScroll) {
 			prioritise(ls, sel, scroll);
 			prioSel = sel, prioScroll = scroll;
 		}
 		if (waiting >= 0) {
+			if (!tWaitLogo) tWaitLogo = trace_ms(), trace("library: the chosen game waits for logo extraction in the background");
 			if (!logo_busy(games[waiting].code)) {
+				trace_since("library: waited for logo extraction before starting the game", tWaitLogo);
 				chosen = waiting;
 				break;
 			}
 			Pointer p;
 			while (ui_next_pointer(&p)) {
 			}
-			if (btn_pressed(B_B) || btn_released(B_HOME)) waiting = -1, logo_pause(false);
+			if (btn_pressed(B_B) || home_released()) waiting = -1, logo_pause(false);
 			ui_clear();
 			draw_list(cfg, ls, sel, scroll);
 			if (nScreens > 1) draw_preview(cfg, ui_other_screen(), sel);
@@ -3953,7 +4210,7 @@ bool library_run(Config* cfg, char* outPath, size_t outSize) {
 				if (settingsSel < nRows) settings_activate(cfg, settingsSel);
 				else setPage = SP_HOME, setSel = SP_SYSTEM;
 			}
-			if (btn_pressed(B_B) || btn_pressed(B_SELECT) || btn_released(B_HOME)) setPage = SP_HOME, setSel = SP_SYSTEM;
+			if (btn_pressed(B_B) || btn_pressed(B_SELECT) || home_released()) setPage = SP_HOME, setSel = SP_SYSTEM;
 			Pointer p;
 			while (ui_next_pointer(&p)) {
 				if (p.screen != ls || p.kind != 1) continue;
@@ -4025,7 +4282,7 @@ bool library_run(Config* cfg, char* outPath, size_t outSize) {
 			}
 			if (!barFocus && (btn_pressed(B_A) || btn_pressed(B_START))) chosen = sel;
 		}
-		if (btn_pressed(B_B) || btn_released(B_HOME)) quit = true;
+		if (btn_pressed(B_B) || home_released()) quit = true;
 
 		Pointer p;
 		while (ui_next_pointer(&p)) {
@@ -4114,15 +4371,24 @@ bool library_run(Config* cfg, char* outPath, size_t outSize) {
 			logo_pause(true);
 			logo_front(games[chosen].code, true);
 			logo_yield(games[chosen].code); /* (another game's logo under way: made later) */
-			if (logo_busy(games[chosen].code)) waiting = chosen, chosen = -1;
+#ifdef __3DS__
+			/* (and waited for: the game can't share the console's memory with it) */
+			if (logo_busy(NULL)) waiting = chosen, chosen = -1;
+#endif
+			if (chosen >= 0 && logo_busy(games[chosen].code)) waiting = chosen, chosen = -1;
 		}
 
 		ui_clear();
 		draw_list(cfg, ls, sel, scroll);
 		if (nScreens > 1) draw_preview(cfg, ui_other_screen(), sel);
 		ui_present();
+		if (firstListFrame) {
+			firstListFrame = false;
+			trace_since("library: first list frame shown", tLib);
+		}
 		SDL_Delay(15);
 	}
+	trace("library: leaving the list (%s)", chosen >= 0 ? games[chosen].path : "quit");
 	ui_file_crc_async(false);
 	free_thumbs();
 	free_brand();

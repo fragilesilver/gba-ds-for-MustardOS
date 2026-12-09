@@ -1,6 +1,6 @@
 #include "climb.h"
 #include "emu.h"
-#ifdef __ANDROID__
+#if defined(__ANDROID__) && !defined(GBADS_LIBRETRO)
 #include "android.h"
 #endif
 
@@ -193,13 +193,13 @@ static bool climb_frames(void) {
 	int32_t off = (int32_t) emu_read32(&C.e, p->climb.shift[0]) + ((int32_t) GBA_H << 16) - C.gameCam;
 	if (abs(off) > (24 << 16)) return false;
 #endif
-	memcpy(C.async ? C.pics[C.wr].px : C.pic, C.e.fb, sizeof(C.pic));
+	emu_fb_copy(&C.e, C.async ? C.pics[C.wr].px : C.pic);
 	return true;
 }
 
 static void* worker(void* arg) {
 	(void) arg;
-#ifdef __ANDROID__
+#if defined(__ANDROID__) && !defined(GBADS_LIBRETRO)
 	android_pin_worker_thread("climb copy");
 #endif
 	pthread_mutex_lock(&C.lock);
@@ -229,7 +229,7 @@ static int free_pic(void) {
 
 static void* worker_async(void* arg) {
 	(void) arg;
-#ifdef __ANDROID__
+#if defined(__ANDROID__) && !defined(GBADS_LIBRETRO)
 	android_pin_worker_thread("climb copy");
 #endif
 	pthread_mutex_lock(&C.lock);
@@ -331,6 +331,8 @@ static bool open_copy(const char* rom, const MapProfile* p) {
 static bool second_core(void) {
 #ifdef __wasi__
 	return false;
+#elif defined(_WIN32)
+	return pthread_num_processors_np() > 1; /* (winpthreads'; Windows has no sysconf) */
 #else
 	return sysconf(_SC_NPROCESSORS_ONLN) > 1;
 #endif

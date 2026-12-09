@@ -35,6 +35,7 @@ if [ ! -d "$DEPS/mgba" ]; then
 	git clone https://github.com/mgba-emu/mgba.git "$DEPS/mgba"
 	git -C "$DEPS/mgba" checkout "$MGBA_COMMIT"
 fi
+mgba_patch "$DEPS/mgba"   # (the speed patches in third_party/mgba-patches, as upstream builds)
 # a build dir configured the old way (LIBMGBA_ONLY) is started over
 if grep -q "^LIBMGBA_ONLY:UNINITIALIZED=ON" "$MGBA_BUILD_DIR/CMakeCache.txt" 2>/dev/null; then
 	rm -rf "${MGBA_BUILD_DIR:?}"

@@ -1,7 +1,10 @@
 /* One play session: the emulator, the second-screen map, and the pause menu. */
 #include "game.h"
+#include "bench.h"
+#include "hud_layers.h"
 #include "library.h"
 #include "i18n.h"
+#include "trace.h"
 #ifdef __wasi__
 extern void web_sleep(unsigned ms) __attribute__((import_module("env"), import_name("web_sleep")));
 #endif
@@ -50,6 +53,9 @@ extern void web_sleep(unsigned ms) __attribute__((import_module("env"), import_n
 #include <sys/resource.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+#endif
+#ifdef __3DS__
+#include "host.h"
 #endif
 
 /* Times the game thread was taken off its core (involuntary context
@@ -126,6 +132,7 @@ static struct {
 	pthread_cond_t cond;
 	bool started, busy, quit;
 	uint32_t keys;
+	double queued; /* trace_ms() when the frame was asked for */
 } ahead = { .lock = PTHREAD_MUTEX_INITIALIZER, .cond = PTHREAD_COND_INITIALIZER };
 static bool aheadInFlight; /* the worker is emulating the next frame */
 static bool aheadReady;    /* it has: that frame is emulated but not yet used */
@@ -172,7 +179,13 @@ static float ww_rumble(float level);
 /* profile swallow: the game's keys held back while it matches (set in ss_setup) */
 static const MapProfile* swallowProf;
 
+static void run_frame_body(uint32_t keys);
 static void run_frame(uint32_t keys) {
+	double t0 = trace_ms();
+	run_frame_body(keys);
+	TRACE_ADD("emu.run_frame", trace_ms() - t0);
+}
+static void run_frame_body(uint32_t keys) {
 	if (swallowProf && (keys & swallowProf->swallow.keys) && memprobes_match(swallowProf->swallow.when, 4, &emu)) keys &= ~(uint32_t) swallowProf->swallow.keys;
 	frameKeys = keys;
 	unsigned bugAt = bugFrame & (BUG_LOG - 1);
@@ -206,6 +219,9 @@ static void bug_reset(void) {
 /* Between frames (the worker idle): a state a second for the bug log. */
 static void bug_tick(void) {
 	if (!emu.core) return;
+#ifdef __3DS__
+	return; /* (twelve states are a quarter of the console's heap, and a state a second is time the game needs) */
+#endif
 	int oldest = 0;
 	uint64_t newest = 0;
 	bool any = false;
@@ -234,6 +250,7 @@ static void bug_tick(void) {
 
 static void* ahead_worker(void* arg) {
 	(void) arg;
+	trace_thread("gbads-ahead");
 #ifdef __ANDROID__
 	int nice = android_raise_thread();
 #else
@@ -245,8 +262,12 @@ static void* ahead_worker(void* arg) {
 		while (!ahead.busy && !ahead.quit) pthread_cond_wait(&ahead.cond, &ahead.lock);
 		if (ahead.quit) break;
 		uint32_t keys = ahead.keys;
+		double queued = ahead.queued;
 		pthread_mutex_unlock(&ahead.lock);
+		double t0 = trace_ms();
+		TRACE_ADD("emu.ahead_lag", t0 - queued); /* asked for -> the worker began (scheduling delay) */
 		run_frame(keys);
+		TRACE_ADD("emu.ahead_run", trace_ms() - t0);
 		pthread_mutex_lock(&ahead.lock);
 		ahead.busy = false;
 		pthread_cond_broadcast(&ahead.cond);
@@ -260,11 +281,16 @@ static bool ahead_start(uint32_t keys) {
 	pthread_mutex_lock(&ahead.lock);
 	if (!ahead.started) {
 		ahead.quit = false;
+#ifdef __3DS__
+		host_next_thread_core(host_ahead_core()); /* (the New 3DS's third core) */
+		host_next_thread_name("sec.frame buffer");
+#endif
 		ahead.started = pthread_create(&ahead.thread, NULL, ahead_worker, NULL) == 0;
 	}
 	bool ok = ahead.started;
 	if (ok) {
 		ahead.keys = keys;
+		ahead.queued = trace_ms();
 		ahead.busy = true;
 		pthread_cond_broadcast(&ahead.cond);
 	}
@@ -275,9 +301,11 @@ static bool ahead_start(uint32_t keys) {
 /* Wait for the frame being emulated, if any (then the core is ours again). */
 static void ahead_sync(void) {
 	if (!aheadInFlight) return;
+	double tW = trace_ms();
 	pthread_mutex_lock(&ahead.lock);
 	while (ahead.busy) pthread_cond_wait(&ahead.cond, &ahead.lock);
 	pthread_mutex_unlock(&ahead.lock);
+	TRACE_ADD("emu.ahead_wait", trace_ms() - tW); /* the loop waiting for the frame emulated ahead */
 	aheadInFlight = false;
 	aheadReady = true;
 }
@@ -356,16 +384,29 @@ static int game_tex_h(void) {
 	return emu_gb_border(&emu) ? SGB_H : gb_native() ? emu.picH : GBA_H;
 }
 static uint32_t borderOut[SGB_W * SGB_H];
-static const uint32_t* game_tex_px(const uint32_t* fb) {
-	if (emu_wide_active()) return emu_wide_compose(fb);
+/* The picture for the game's texture from fb, whose rows are `pitch` words apart (GBA_W, or the 3DS's raw_picture's 256),
+ * and (bytes) how far apart the rows of what it returns are. */
+static const uint32_t* game_tex_px(const uint32_t* fb, int pitch, int* bytes) {
+	if ((emu_wide_active() || emu_gb_border(&emu)) && pitch != GBA_W) {
+		/* (those are put together from rows of GBA_W) */
+		static uint32_t rows[GBA_W * GBA_H];
+		for (int y = 0; y < GBA_H; ++y) memcpy(&rows[y * GBA_W], &fb[y * pitch], GBA_W * sizeof(uint32_t));
+		fb = rows, pitch = GBA_W;
+	}
+	if (emu_wide_active()) {
+		*bytes = emu_wide_w() * 4;
+		return emu_wide_compose(fb);
+	}
 	if (emu_gb_border(&emu)) {
 		memcpy(borderOut, emu_gb_border_px(&emu), sizeof(borderOut));
 		for (int y = 0; y < emu.picH; ++y) {
 			memcpy(&borderOut[(SGB_WIN_Y + y) * SGB_W + SGB_WIN_X], fb + (emu.picY + y) * GBA_W + emu.picX, (size_t) emu.picW * sizeof(uint32_t));
 		}
+		*bytes = SGB_W * 4;
 		return borderOut;
 	}
-	return gb_native() ? fb + emu.picY * GBA_W + emu.picX : fb; /* (rows GBA_W apart either way) */
+	*bytes = pitch * 4; /* (a window in the frame has the frame's rows) */
+	return gb_native() ? fb + emu.picY * pitch + emu.picX : fb;
 }
 static int game_tex_pitch(void) {
 	if (emu_wide_active()) return emu_wide_w() * 4;
@@ -396,11 +437,13 @@ static char bezelKey[2][96];
 static int logoW, logoH;
 static bool logoPixel;
 static int logoSub = 1; /* logoTex's pixels per GBA pixel (LOGO_SUB: a scraped logo at full resolution) */
+static bool logoCanvas2x; /* logoCanvasTex is HUD_CW x HUD_CH, the logo at hud.logoScale (IDLE_PIC_2X) */
 static bool logoProvisional; /* a scraped logo sized before the extracted one existed (GEN-11) */
 /* "Map Animations: Off" shows this composed still instead of mapRes.frames[] */
 /* The map button did nothing at the last attempt (A Link to the Past indoors
  * without a map): keep showing the last map, dimmed. */
 static bool tallSupported; /* the game has the table over both screens, whether or not pinball_live has it on */
+static bool cpuBoostSupported; /* the game's profile has a faster CPU (cpuSpeed) for cpu_boost to turn on (GTA-8) */
 static char gbPaletteAtStart[8], gbDualAtStart[8], gbBorderAtStart[8]; /* GB-6, GB-7 as this game started: a change counts from the next start */
 /* a Game Boy game's colours (GB-6, GB-7), from the settings, for emu_open */
 static void gb_colours_setup(void) {
@@ -425,8 +468,17 @@ static void gb_colours_setup(void) {
 static bool gb_colours_changed(void) {
 	return emu_is_gb(&emu) && (strcmp(cfg->gbPalette, gbPaletteAtStart) || strcmp(cfg->gbDual, gbDualAtStart) || strcmp(cfg->gbBorder, gbBorderAtStart));
 }
+/* Game Boy Player changed since this game started (GEN-26: it counts from a start) */
+static bool gbp_changed(void) {
+	return !emu_is_gb(&emu) && cfg->gbp != emu_gbp;
+}
+/* a setting changed that counts only once the game starts again (GB-6, GB-7, GEN-26) */
+static bool restart_wanted(void) {
+	return gb_colours_changed() || gbp_changed();
+}
 static void draw_gb_ask(int scr);
-static bool gbAskOpen; /* leaving the menu with Game Boy colours that need a start: Restart now / Discard changes (GB-6, GB-7) */
+static bool gbAskOpen; /* leaving the menu with Game Boy colours or Game Boy Player that need a start: Restart now / Discard changes (GB-6, GB-7, GEN-26) */
+static bool gbpHadGameKey; /* this game's own file had game_boy_player as the game started */
 static int gbAskSel;
 static bool gbHadGameKey[3]; /* this game's own file had gb_palette / gb_dual as the game started */
 static bool tallLiveAtStart; /* pinball_live as this game started with it: a change counts only after a new start */
@@ -515,6 +567,7 @@ static void slow_frame_report(bool debug) {
 	slowWorst.total = 0;
 }
 static bool debug;
+static double traceGameT0; /* trace_ms() when game_run_inner began (the load's milestones) */
 
 /* ---------------------------------------------------------------- menu */
 
@@ -569,7 +622,7 @@ static int layout_rows(const int* items, int n, int* row, int* side) {
 enum { PG_GAME, PG_DISPLAY, PG_SCREENS, PG_CONTROLS, PG_SPEED, PG_MAP };
 #define ICON_SYSTEM 100 /* a toolbox: Settings > System (not a page) */
 static int pages[N_PAGES][MENU_MAX_ITEMS], pageLen[N_PAGES], curPage;
-#define ROW_MAX 16 /* settings on a page */
+#define ROW_MAX 20 /* settings on a page (Controls: 17 with this fork's Button layout or Sun row) */
 #define ROW_VIS 8  /* most shown at once: more scroll */
 static const char* rowKeys[N_PAGES][ROW_MAX]; /* a settings page's rows: the settings' keys, or "@name" for a button that opens something */
 static int rowN[N_PAGES];
@@ -898,6 +951,7 @@ static void cheats_sync(void) {
 
 static void restart_game(void) {
 	fprintf(stderr, "game restarted\n");
+	emu_gbp = cfg->gbp; /* (issue #85: a change to Game Boy Player counts from here) */
 	emu_reset(&emu);
 	aheadReady = false;
 	bug_reset();
@@ -2074,6 +2128,7 @@ static void draw_battery(void) {
 	struct tm tm;
 	if (localtime_r(&now, &tm)) {
 		snprintf(buf, sizeof(buf), "%02d:%02d", tm.tm_hour, tm.tm_min);
+		if (getenv("GBADS_CLOCK")) snprintf(buf, sizeof(buf), "%.5s", getenv("GBADS_CLOCK")); /* (tests: the same picture each run) */
 		draw_status(buf, -1);
 	}
 	int pct = battery_percent();
@@ -2649,6 +2704,7 @@ static void draw_bar(void) {
 	time_t now = time(NULL);
 	struct tm tm;
 	if (localtime_r(&now, &tm)) snprintf(buf[0], sizeof(buf[0]), "%02d:%02d", tm.tm_hour, tm.tm_min);
+	if (getenv("GBADS_CLOCK")) snprintf(buf[0], sizeof(buf[0]), "%.5s", getenv("GBADS_CLOCK")); /* (tests: the same picture each run) */
 	int pct = battery_percent();
 	if (fps > 0) snprintf(buf[1], sizeof(buf[1]), "%.1f FPS", fps);
 	else snprintf(buf[1], sizeof(buf[1]), "— FPS"); /* (the first second) */
@@ -3347,7 +3403,7 @@ static void fb_load(void) {
 }
 
 /* the GBA keys the face buttons give the game (the GBA layout) */
-static uint32_t fb_keys(bool faces) {
+static uint32_t fb_keys_in(const bool* now, bool faces) {
 	static const uint32_t key[FG_COUNT] = { K_A, K_B, K_L, K_R, K_UP, K_DOWN, K_LEFT, K_RIGHT, K_START, K_SELECT, K_A, K_B, 0 };
 	/* Turbo A / B (#55): the key goes down and up turbo_rate times a second (60 frames a second) */
 	int period = SDL_clamp(60 / SDL_max(1, cfg->turboRate), 2, 12);
@@ -3357,9 +3413,10 @@ static uint32_t fb_keys(bool faces) {
 	uint32_t keys = 0;
 	/* faces only, or the shoulders and the D-pad (only = false) */
 	for (int i = faces ? 0 : FB_FACES; i < (faces ? FB_FACES : FB_COUNT); ++i)
-		if (HELD(phys[i]) && (fbMap[i] != FG_TURBO_A && fbMap[i] != FG_TURBO_B ? true : turboOn)) keys |= key[fbMap[i]];
+		if (now[phys[i]] && !suppress[phys[i]] && (fbMap[i] != FG_TURBO_A && fbMap[i] != FG_TURBO_B ? true : turboOn)) keys |= key[fbMap[i]];
 	return keys;
 }
+
 
 static const char* scale_label(const char* scale) {
 	return !strcmp(scale, "fit")       ? N_("Scale: Full Width"):
@@ -3420,6 +3477,7 @@ static bool toggle_supported(void) {
 /* why a row can't be changed here, or NULL */
 static const char* row_disabled(const char* key) {
 	if (!strcmp(key, "pinball_live") && !tallSupported) return N_("Not available in this game: only the pinball games have a table to show on both screens");
+	if (!strcmp(key, "cpu_boost") && !cpuBoostSupported) return N_("Not available in this game: only games tested with a faster CPU have it");
 	if ((!strcmp(key, "toggle") || !strcmp(key, "auto_rotate") || !strcmp(key, "toggle_button")) && !toggle_supported())
 		return N_("Not available in this game: its second screen has nothing to turn");
 	if (!strcmp(key, "gb_dual") && emu_gb_kind(&emu) != 1) return N_("Not available in this game: it is made for a Game Boy or for a Game Boy Color, not both");
@@ -3502,6 +3560,7 @@ static void draw_rows_page(int scr, const MenuGeom* mg) {
 		if (off && (!strcmp(key, "toggle") || !strcmp(key, "auto_rotate") || !strcmp(key, "toggle_button")) && !toggle_supported())
 			snprintf(val, sizeof(val), tr("Not available"));
 		if (off && !strcmp(key, "pinball_live") && !tallSupported) snprintf(val, sizeof(val), tr("Not available"));
+		if (off && !strcmp(key, "cpu_boost") && !cpuBoostSupported) snprintf(val, sizeof(val), tr("Not available"));
 		if (off && (!strcmp(key, "shader") || !strcmp(key, "gb_shader")) && ui_upscaling()) snprintf(val, sizeof(val), tr("Off"));
 		bool has = game_has(st);
 		bool fGrey = false;
@@ -3525,6 +3584,7 @@ static void draw_rows_page(int scr, const MenuGeom* mg) {
 			rowTagOn[i] = true;
 		}
 		if ((!strcmp(key, "pinball_live") && cfg->tallLive != tallLiveAtStart) ||
+		    (!strcmp(key, "game_boy_player") && gbp_changed()) ||
 		    ((!strcmp(key, "gb_palette") || !strcmp(key, "gb_dual") || !strcmp(key, "gb_border")) && gb_colours_changed())) {
 			/* changed since GBA DS started: it only counts once GBA DS is closed and started again */
 			int tc = SDL_max(6, cap * 5 / 8), gp2 = mg->pad / 2;
@@ -3829,8 +3889,20 @@ static void draw_menu(void) {
 int stbi_write_png(char const* filename, int w, int h, int comp, const void* data, int stride_in_bytes);
 
 /* (update_tall hands the second screen's picture over: the textures) */
+/* (issue #36) The picture is kept and put up with the frame's other textures,
+ * once the next frame has started (tall_flush, in the draw): handing it to the
+ * GPU here, before the next frame starts, sometimes took 8 ms on GammaOS (the
+ * GPU busy) instead of 1, and the game's frames went over their time. */
+static uint32_t tallPending[GBA_W * GBA_H];
+static bool tallHavePending;
 static void tall_show(const uint32_t* second) {
-	for (int i = 0; i < nViews; ++i) ui_update_texture(mapTex[i], second, GBA_W * 4);
+	memcpy(tallPending, second, sizeof(tallPending));
+	tallHavePending = true;
+}
+static void tall_flush(void) {
+	if (!tallHavePending) return;
+	tallHavePending = false;
+	for (int i = 0; i < nViews; ++i) ui_update_texture(mapTex[i], tallPending, GBA_W * 4);
 }
 
 
@@ -4092,7 +4164,9 @@ static bool sun_tap(int s, int x, int y) {
 
 static void save_thumbs(void) {
 	/* the picture as the game screen shows it (GB-13): a Game Boy game's own size or border too */
-	SDL_Surface* s = SDL_CreateRGBSurfaceWithFormatFrom((void*) game_tex_px(emu.fb), game_tex_w(), game_tex_h(), 32, game_tex_pitch(), SDL_PIXELFORMAT_XBGR8888);
+	int shotPitch;
+	const uint32_t* shotPx = game_tex_px(emu_fb(&emu), GBA_W, &shotPitch);
+	SDL_Surface* s = SDL_CreateRGBSurfaceWithFormatFrom((void*) shotPx, game_tex_w(), game_tex_h(), 32, shotPitch, SDL_PIXELFORMAT_XBGR8888);
 	if (s) {
 		SDL_SaveBMP(s, gp.thumb);
 		SDL_FreeSurface(s);
@@ -4120,7 +4194,7 @@ static void state_thumbnail(const char* path) {
 	int w = game_tex_w(), h = game_tex_h(), pitch = game_tex_pitch();
 	uint8_t* px = malloc((size_t) w * h * 4);
 	if (!px) return;
-	const uint8_t* src = (const uint8_t*) game_tex_px(emu.fb);
+	const uint8_t* src = (const uint8_t*) game_tex_px(emu_fb(&emu), GBA_W, &pitch);
 	for (int y = 0; y < h; ++y) memcpy(px + (size_t) y * w * 4, src + (size_t) y * pitch, (size_t) w * 4); /* (bytes R, G, B, X) */
 	for (size_t i = 0; i < (size_t) w * h; ++i) px[i * 4 + 3] = 255;
 	char png[1100], tmp[1110];
@@ -4590,6 +4664,7 @@ static void bug_info(Text* t, const char* date, uint64_t back) {
 	         cfg->swap, cfg->scale, cfg->mapScale, shaderNames[cfg->shader], cfg->colorCorrection, cfg->ghosting, cfg->filter, cfg->overlayMode, cfg->overlays, cfg->bezelLogo, cfg->bezelInner, cfg->bezelOuter, cfg->borderColor);
 	text_add(t, "map %d, map_interval %d, pinball_live %d, toggle %d, auto_rotate %d, toggle_button %s\n", cfg->map, cfg->mapInterval, cfg->tallLive,
 	         cfg->toggle, cfg->autoRotate, cfg->toggleButton);
+	text_add(t, "rumble_strength %d, game_boy_player %d (this run: %d, %s)\n", cfg->rumbleStrength, cfg->gbp, emu_gbp, emu_gbp_found(&emu) ? "found by the game" : "not found by the game");
 	text_add(t, "logo_folder %s, custom_logos %s; logo: %s\n", cfg->logoFolder[0] ? cfg->logoFolder : "(not set)",
 	         cfg->customLogos == CL_OFF ? "off" : cfg->customLogos == CL_FULL ? "full" : "pixelated", ui_logo_note());
 	text_add(t, "frame_buffer %d, match_display %d, vsync %d, audio_latency %d, rewind %d (%d s), fast_forward %d, ff_speed %d, ff_mute %d\n", cfg->frameBuffer,
@@ -4604,7 +4679,11 @@ static void bug_info(Text* t, const char* date, uint64_t back) {
 	char lp[1024];
 	log_path(lp, sizeof(lp));
 	text_add(t, "\n== The end of the log%s%s\n", lp[0] ? ", " : " (not found)", lp);
+#ifdef __3DS__
+	host_log_flush();
+#else
 	fflush(stderr);
+#endif
 	FILE* lf = lp[0] ? fopen(lp, "rb") : NULL;
 	if (!lf) return;
 	fseek(lf, 0, SEEK_END);
@@ -5100,6 +5179,66 @@ static double audioSpeed = 1.0; /* emulated time per real time */
  * break and the game doesn't fall behind. Not run: RetroAchievements'
  * frame check (main thread only), the rewind buffer's states, the map's
  * room checks; those carry on with the next frame. keep_sound = 0: off. */
+/* The GBA keys for the buttons in now[] (the loop's btnNow, or the keeper's
+ * live read while a present is held up: issue #36). Pulses (the hotkey tapped
+ * alone, the menu combo) are added by the loop. */
+#define HELD_IN(b) (now[b] && !suppress[b])
+static uint32_t build_keys(const bool* now, int modBtn, bool modIsGame, bool ffMod, int comboHold) {
+	uint32_t keys = 0;
+	if (!now[modBtn] || modIsGame || ffMod) {
+		/* the SNES layout only where it applies (Super Mario Advance 2: in
+		 * a level; on the world map R switches Mario and Luigi, and only A
+		 * enters a level) */
+		bool snes = ctl_four() && ctl_snes() && snesHere;
+		if (snes) {
+			/* by position, as the profile says (Super Mario Advance 2: B
+			 * bottom jumps, Y left runs, A right and X top spin jump) */
+			const typeof(ctlProf->controls.snes)* sn = &ctlProf->controls.snes;
+			int right = cfg->abSwap ? B_B : B_A, bottom = cfg->abSwap ? B_A : B_B;
+			if (HELD_IN(right)) keys |= sn->right;
+			if (HELD_IN(bottom)) keys |= sn->bottom;
+			if (HELD_IN(B_X)) keys |= sn->top;
+			if (HELD_IN(B_Y)) keys |= sn->left;
+		} else if (ctl_four() && !ctl_snes()) {
+			/* by position: top A, bottom B, left L, right R (on the RG DS
+			 * the top face button arrives as X, the left one as Y) */
+			int right = cfg->abSwap ? B_B : B_A, bottom = cfg->abSwap ? B_A : B_B;
+			if (HELD_IN(B_X)) keys |= K_A;
+			if (HELD_IN(bottom)) keys |= K_B;
+			if (HELD_IN(B_Y)) keys |= K_L;
+			if (HELD_IN(right)) keys |= K_R;
+		} else {
+			keys |= fb_keys_in(now, true); /* the player's choices (GEN-10), else ab_swap's */
+		}
+		if (HELD_IN(B_START) && modBtn != B_START && comboHold != B_START) keys |= K_START;
+		if (HELD_IN(B_SELECT) && modBtn != B_SELECT && comboHold != B_SELECT) keys |= K_SELECT;
+		if (snes) {
+			/* both shoulders are GBA L, panning the camera their own way */
+			if (HELD_IN(B_L)) keys |= K_L | KX_PAN_L;
+			else if (HELD_IN(B_R)) keys |= K_L | KX_PAN_R;
+		} else {
+			keys |= fb_keys_in(now, false); /* L, R and the D-pad, as chosen (GEN-10) */
+			static bool told;
+			if (!told && ctl_four() && ctl_snes() && (HELD_IN(B_L) || HELD_IN(B_R))) {
+				told = true; /* (for reports: once) */
+				fprintf(stderr, "controls: SNES chosen, but the GBA layout here (game mode %02x, paused %02x)\n",
+				        emu_read8(&emu, ctlProf->controls.snes.when[0].addr), emu_read8(&emu, ctlProf->controls.snes.when[2].addr));
+			}
+		}
+		if (snes) {
+			if (HELD_IN(B_UP)) keys |= K_UP;
+			if (HELD_IN(B_DOWN)) keys |= K_DOWN;
+			if (HELD_IN(B_LEFT)) keys |= K_LEFT;
+			if (HELD_IN(B_RIGHT)) keys |= K_RIGHT;
+		}
+	}
+	return keys;
+}
+#undef HELD_IN
+
+/* how long a held-up present may go on with the game running unseen */
+#define KEEPER_CAP_S 0.25
+
 #ifndef __wasi__
 static struct {
 	pthread_t thread;
@@ -5108,6 +5247,11 @@ static struct {
 	bool started, quit, armed, running;
 	Uint64 armedAt;
 	uint32_t keys;
+	/* (issue #36) the buttons are read live for each frame the keeper runs,
+	 * through build_keys with the loop's hotkey state as it was when armed */
+	int modBtn, comboHold;
+	bool modIsGame, ffMod;
+	unsigned capped;   /* presents held up past KEEPER_CAP_S: the game waited from there */
 	int ran;      /* frames run while armed */
 	int ahead;    /* frames already emulated ahead when armed (the frame buffer's) */
 	double ms;    /* how long the present took, as the keeper saw it */
@@ -5147,6 +5291,7 @@ static void keeper_audio(void) {
 
 static void* keeper_worker(void* arg) {
 	(void) arg;
+	trace_thread("gbads-keeper");
 	const double freq = (double) SDL_GetPerformanceFrequency();
 	pthread_mutex_lock(&keeper.lock);
 	for (;;) {
@@ -5154,10 +5299,19 @@ static void* keeper_worker(void* arg) {
 		if (keeper.quit) break;
 		Uint64 t0 = keeper.armedAt;
 		int n = 0;
+		bool capNoted = false;
 		while (keeper.armed && !keeper.quit) {
 			/* the first frame once the present has taken 1.5 frames (one more if the
 			 * frame buffer's worker already ran the next), then one a frame */
 			double due = (1.5 + keeper.ahead + n) * frameSec, now = (double) (SDL_GetPerformanceCounter() - t0) / freq;
+			if (due > KEEPER_CAP_S) {
+				/* held up past the cap: the game waits for the screen rather
+				 * than play on unseen (issue #36: flippers missed in half a
+				 * second of play nobody could see) */
+				if (!capNoted) ++keeper.capped, capNoted = true;
+				pthread_cond_wait(&keeper.cond, &keeper.lock);
+				continue;
+			}
 			if (now < due) {
 				struct timespec ts;
 				clock_gettime(CLOCK_REALTIME, &ts);
@@ -5169,7 +5323,15 @@ static void* keeper_worker(void* arg) {
 			}
 			keeper.running = true;
 			uint32_t keys = keeper.keys;
+			const int modBtn = keeper.modBtn, comboHold = keeper.comboHold;
+			const bool modIsGame = keeper.modIsGame, ffMod = keeper.ffMod;
 			pthread_mutex_unlock(&keeper.lock);
+			{
+				/* the buttons as they are now, not as they were when the present began */
+				bool btns[B_COUNT];
+				ui_peek_buttons(btns);
+				keys = build_keys(btns, modBtn, modIsGame, ffMod, comboHold);
+			}
 			/* (a frame the frame buffer's worker is running comes first) */
 			pthread_mutex_lock(&ahead.lock);
 			while (ahead.busy) pthread_cond_wait(&ahead.cond, &ahead.lock);
@@ -5188,7 +5350,7 @@ static void* keeper_worker(void* arg) {
 }
 
 /* Before a present: the keeper may run frames until keeper_disarm. */
-static void keeper_arm(uint32_t keys, SDL_AudioDeviceID audio, int outRate, int maxQueued, int ahead) {
+static void keeper_arm(uint32_t keys, SDL_AudioDeviceID audio, int outRate, int maxQueued, int ahead, int modBtn, bool modIsGame, bool ffMod, int comboHold) {
 	pthread_mutex_lock(&keeper.lock);
 	if (!keeper.started) {
 		keeper.quit = false;
@@ -5196,6 +5358,7 @@ static void keeper_arm(uint32_t keys, SDL_AudioDeviceID audio, int outRate, int 
 	}
 	if (keeper.started) {
 		keeper.keys = keys;
+		keeper.modBtn = modBtn, keeper.modIsGame = modIsGame, keeper.ffMod = ffMod, keeper.comboHold = comboHold;
 		keeper.audio = audio, keeper.outRate = outRate, keeper.maxQueued = maxQueued;
 		keeper.armedAt = SDL_GetPerformanceCounter();
 		keeper.ran = 0;
@@ -5231,8 +5394,8 @@ static void keeper_stop(void) {
 	keeper.conv = NULL, keeper.convFrom = 0;
 }
 #else
-static void keeper_arm(uint32_t keys, SDL_AudioDeviceID audio, int outRate, int maxQueued, int ahead) {
-	(void) keys, (void) audio, (void) outRate, (void) maxQueued, (void) ahead;
+static void keeper_arm(uint32_t keys, SDL_AudioDeviceID audio, int outRate, int maxQueued, int ahead, int modBtn, bool modIsGame, bool ffMod, int comboHold) {
+	(void) keys, (void) audio, (void) outRate, (void) maxQueued, (void) ahead, (void) modBtn, (void) modIsGame, (void) ffMod, (void) comboHold;
 }
 static int keeper_disarm(void) { return 0; }
 static void keeper_stop(void) {}
@@ -5265,6 +5428,9 @@ static bool wasRewinding;
 static void rewind_setup(void) {
 	emu_rewind_deinit();
 	rewindTick = 0;
+#ifdef __3DS__
+	cfg->rewind = false; /* (each step back a state of 0.8 MiB: 30 seconds of them are the console's memory many times over) */
+#endif
 	if (!cfg->rewind || !emu.core) return;
 	int secs = cfg->rewindSeconds < 5 ? 5 : cfg->rewindSeconds > 300 ? 300 : cfg->rewindSeconds;
 	emu_rewind_init(&emu, (size_t) secs * 30);
@@ -5296,6 +5462,19 @@ void prefs_save(Config* cfg) {
 
 static bool gameTexAll = true; /* upload the game's frame to every view next time */
 
+/* The game's picture to view i's texture: `shown`, XBGR8888 with `pitch` words to a row, or (NULL) what mGBA drew. */
+static void game_upload(int i, const uint32_t* shown, int pitch) {
+	if (!shown) shown = emu_fb(&emu), pitch = GBA_W;
+	int bytes;
+	const uint32_t* px = game_tex_px(shown, pitch, &bytes);
+	ui_update_texture(gameTex[i], px, bytes);
+}
+
+/* the textures draw_game puts on the views */
+static SDL_Texture* const* game_textures(void) {
+	return gameTex;
+}
+
 /* the screens worked out again (Layout, or Swap Screens with layout = focus,
  * where the game's part is the larger one): their pictures, overlays and the
  * game's frame on every view */
@@ -5305,8 +5484,8 @@ static void relayout(void) {
 	ui_layout();
 	overlays_reload();
 	gameTexAll = true;
-	if (emu.fb) {
-		for (int i = 0; i < nViews; ++i) ui_update_texture(gameTex[i], emu.fb, GBA_W * 4);
+	if (emu_fb(&emu)) {
+		for (int i = 0; i < nViews; ++i) game_upload(i, NULL, 0);
 	}
 }
 
@@ -5483,8 +5662,8 @@ static const char* hotkey_state_path(void) {
 static void swap_screens(void) {
 	/* the game moves to the other view, whose copy of the frame may be old
 	 * (frames go only where the game is shown; the menu uploads none) */
-	if (emu.fb) {
-		for (int i = 0; i < nViews; ++i) ui_update_texture(gameTex[i], game_tex_px(emu.fb), game_tex_pitch());
+	if (emu_fb_ready(&emu)) {
+		for (int i = 0; i < nViews; ++i) game_upload(i, NULL, GBA_W);
 	}
 	if (nScreens < 2) {
 		singleShowsMap = !singleShowsMap;
@@ -5683,9 +5862,42 @@ static void draw_osd(void) {
 /* (logo_draw, the logo at its own size on a canvas (GEN-1): second.c. The logo's picture comes from here: second.h's
  * logoLoad / logoFree hooks, the player's own, a scraped or the extracted
  * logo as ui_logo_surface finds it, locked for reading) */
+/* A HUD game's logo, kept decoded: its backdrops are built again as the level's name or the held picture change, and the
+ * first build went to the SD card for the file in the middle of a frame (100-230 ms in Ninja Five-O, Sonic Advance 3). */
+static SDL_Surface* hudLogoSurf;
+static bool hudLogoPixel;
+static int hudLogoSub;
+
+static void hud_logo_surface_drop(void) {
+	if (hudLogoSurf) SDL_FreeSurface(hudLogoSurf);
+	hudLogoSurf = NULL;
+}
+
+/* A game with a HUD or a fight picture draws its logo in a frame, so the decoded logo is kept (a fight's first frame read and
+ * decoded the file: 68-70 ms in Zoids: Legacy and Advance Wars 2) */
+static bool logo_kept(void) {
+	return hud.hudProf || hud.combatProf || tallProf;
+}
+
+static SDL_Surface* hud_logo_surface(bool* pixelArt, int* sub) {
+	if (!logo_kept()) return ui_logo_surface(cfg, sec.romPath, emu.gameCode, emu.romCrc, pixelArt, sub);
+	if (!hudLogoSurf) hudLogoSurf = ui_logo_surface(cfg, sec.romPath, emu.gameCode, emu.romCrc, &hudLogoPixel, &hudLogoSub);
+	*pixelArt = hudLogoPixel, *sub = hudLogoSub;
+	return hudLogoSurf;
+}
+
+/* (the logo's file read now, at the start or when the logo changes, where the frame has no hurry) */
+static void hud_logo_prime(void) {
+	hud_logo_surface_drop();
+	if (!logo_kept()) return;
+	bool pixelArt;
+	int sub;
+	hud_logo_surface(&pixelArt, &sub);
+}
+
 static bool logo_load(LogoPic* p, int* sub) {
 	bool pixelArt = false;
-	SDL_Surface* lg = ui_logo_surface(cfg, romPath, emu.gameCode, emu.romCrc, &pixelArt, sub);
+	SDL_Surface* lg = hud_logo_surface(&pixelArt, sub);
 	if (!lg) return false;
 	SDL_LockSurface(lg);
 	p->px = lg->pixels, p->w = lg->w, p->h = lg->h, p->pitch = lg->pitch, p->own = lg;
@@ -5694,7 +5906,7 @@ static bool logo_load(LogoPic* p, int* sub) {
 static void logo_free(LogoPic* p) {
 	SDL_Surface* lg = p->own;
 	SDL_UnlockSurface(lg);
-	SDL_FreeSurface(lg);
+	if (lg != hudLogoSurf) SDL_FreeSurface(lg); /* (the kept one is the cache's own) */
 }
 
 /* The game's logo as a GBA screen would show it: centred on dark grey in a
@@ -5709,13 +5921,14 @@ static void make_logo_canvas(void) {
 	int w = 0, h = 0, sub = 1;
 	int kind = second_idle_picture(&pic, &w, &h, &sub);
 	if (kind == IDLE_NONE) return;
-	logoSub = sub;
+	logoCanvas2x = kind == IDLE_PIC_2X;
+	logoSub = logoCanvas2x ? 1 : sub;
 	if (kind == IDLE_NOPIC) return;
 	for (int i = 0; i < nViews; ++i) {
 		logoCanvasTex[i] = SDL_CreateTexture(views[i].ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, w, h);
 		if (!logoCanvasTex[i]) continue;
 		SDL_SetTextureBlendMode(logoCanvasTex[i], SDL_BLENDMODE_NONE);
-		if (sub > 1) SDL_SetTextureScaleMode(logoCanvasTex[i], SDL_ScaleModeLinear);
+		if (logoSub > 1) SDL_SetTextureScaleMode(logoCanvasTex[i], SDL_ScaleModeLinear);
 		ui_update_texture(logoCanvasTex[i], pic, w * 4);
 	}
 	free(pic);
@@ -5742,7 +5955,7 @@ static void draw_game(void) {
 				if (overlay_on(s)) draw_overlay(s, 1);
 				continue;
 			}
-			ui_image_pixels(s, gameTex, game_tex_w(), game_tex_h(), game_scale(), SHADER_ON | UI_PIX_UPSCALE);
+			ui_image_pixels(s, game_textures(), game_tex_w(), game_tex_h(), game_scale(), SHADER_ON | UI_PIX_UPSCALE);
 			if (hud.hudProf && hud.hudOn && hud.hudAlt && hud.hudProf->hud.alt.dimGame) {
 				/* (the phase banner moved to the other screen) */
 				SDL_Rect img = ui_image_rect(s, game_tex_w(), game_tex_h(), game_scale());
@@ -5780,10 +5993,14 @@ static void draw_game(void) {
 		} else if (shown == SHOWN_HUD) {
 			/* the HUD picture is at 2x: a grid cell per GBA pixel */
 			ui_fill(s, (SDL_Rect) { 0, 0, r.w, r.h }, borderColor);
-			ui_image_pixels(s, hudTex, HUD_CW, HUD_CH, cfg->mapScale, (SHADER_ON ? 2 : 0) | UI_PIX_UPSCALE);
+			if (hud.hooks.layers) hud_layers_draw(s, cfg->mapScale, (SHADER_ON ? 2 : 0) | UI_PIX_UPSCALE);
+			else ui_image_pixels(s, hudTex, HUD_CW, HUD_CH, cfg->mapScale, (SHADER_ON ? 2 : 0) | UI_PIX_UPSCALE);
 		} else if (shown == SHOWN_MAP) {
 			ui_fill(s, (SDL_Rect) { 0, 0, r.w, r.h }, borderColor);
 			ui_image_pixels(s, mapTex, sec.mapW, sec.mapH, cfg->mapScale, SHADER_ON | UI_PIX_UPSCALE);
+		} else if ((logoCanvasTex[0] || logoCanvasTex[1]) && logoCanvas2x) {
+			/* hud.logoScale: the logo made at 2x like the HUD picture, a grid cell per GBA pixel */
+			ui_image_pixels(s, logoCanvasTex, HUD_CW, HUD_CH, cfg->mapScale, (SHADER_ON ? 2 : 0) | UI_PIX_UPSCALE);
 		} else if ((logoCanvasTex[0] || logoCanvasTex[1]) && logoSub > 1) {
 			/* a scraped logo at full resolution (GEN-11): its picture made at
 			 * LOGO_SUB pixels per GBA pixel, onto where the GBA picture goes */
@@ -5904,8 +6121,8 @@ static void setting_applied(const Setting* st) {
 		relayout();
 	} else if (!strcmp(k, "swap")) {
 		if (ui_one_display()) ui_layout(); /* (which end the game is at) */
-		if (emu.fb) {
-			for (int i = 0; i < nViews; ++i) ui_update_texture(gameTex[i], game_tex_px(emu.fb), game_tex_pitch());
+		if (emu_fb_ready(&emu)) {
+			for (int i = 0; i < nViews; ++i) game_upload(i, NULL, GBA_W);
 		}
 	} else if (!strcmp(k, "single_layout") || !strcmp(k, "single_size") || !strcmp(k, "pad_cover")) {
 		ui_layout(); /* (the screens are cut again from the window) */
@@ -5930,6 +6147,8 @@ static void setting_applied(const Setting* st) {
 		fb_default();
 	} else if (!strcmp(k, "pinball_live")) {
 		snprintf(menuNote, sizeof(menuNote), tr("Takes effect after you close and restart GBA DS"));
+	} else if (!strcmp(k, "cpu_boost")) {
+		second_cpu_speed_apply(); /* (at once: GTA-8) */
 	}
 }
 
@@ -6032,6 +6251,7 @@ static void gb_keys_at_start(void) {
 	gbHadGameKey[0] = game_has(config_setting("gb_palette"));
 	gbHadGameKey[1] = game_has(config_setting("gb_dual"));
 	gbHadGameKey[2] = game_has(config_setting("gb_border"));
+	gbpHadGameKey = game_has(config_setting("game_boy_player"));
 }
 static void gb_discard(void) {
 	static const char* const keys[3] = { "gb_palette", "gb_dual", "gb_border" };
@@ -6044,6 +6264,14 @@ static void gb_discard(void) {
 		if (game_has(st) && !gbHadGameKey[i]) row_reset(keys[i]);
 		snprintf(field[i], 8, "%s", start[i]);
 		commit_current(keys[i]); /* (in the layer in force: this game's file if it has the key, else all games') */
+	}
+	if (gbp_changed()) { /* (GEN-26: back to what this game started with, the same way) */
+		const Setting* st = config_setting("game_boy_player");
+		if (st) {
+			if (game_has(st) && !gbpHadGameKey) row_reset("game_boy_player");
+			cfg->gbp = emu_gbp;
+			commit_current("game_boy_player");
+		}
 	}
 	menuNote[0] = 0;
 }
@@ -6059,7 +6287,7 @@ static void draw_gb_ask(int scr) {
 	SDL_Rect r = screens[scr].rect;
 	int cy = r.h * 3 / 10;
 	ui_label(scr, r.w / 2, cy, g.cap * 5 / 4, tr("Restart required"), C_TEXT);
-	ui_font_text(scr, TF_BODY, r.w / 2, cy + g.cap * 3, g.cap * 4 / 5, tr("The new colors count when the game starts again."), C_DIS, 0);
+	ui_font_text(scr, TF_BODY, r.w / 2, cy + g.cap * 3, g.cap * 4 / 5, gbp_changed() ? tr("Game Boy Player counts when the game starts again.") : tr("The new colors count when the game starts again."), C_DIS, 0);
 	ui_font_text(scr, TF_BODY, r.w / 2, cy + g.cap * 5, g.cap * 4 / 5, tr("Restarting starts it from the top."), C_DIS, 0);
 	const char* label[2] = { tr("Restart now"), tr("Discard changes") };
 	for (int i = 0; i < 2; ++i) {
@@ -6072,7 +6300,7 @@ static void draw_gb_ask(int scr) {
 static bool gb_ask_pick(int i, enum GameExit* exitTo) {
 	gbAskOpen = false;
 	if (i == 0) {
-		patchReloadNext = true; /* (no resume point: it has the old colours in it) */
+		patchReloadNext = true; /* (no resume point: it has the old colours, or the old Game Boy Player, in it) */
 		*exitTo = GAME_RELOAD;
 		return true;
 	}
@@ -6214,7 +6442,8 @@ static bool activate(int item, enum GameExit* exitTo) {
 		break;
 	}
 	case M_RESTART:
-		if (gb_colours_changed()) { /* (GB-6, GB-7: the game opens again with its new colours) */
+		if (restart_wanted()) { /* (GB-6, GB-7, GEN-26: the game opens again with its new colours or Game Boy Player) */
+			if (gbp_changed()) patchReloadNext = true; /* (from the top: the resume point has the game as it started) */
 			*exitTo = GAME_RELOAD;
 			return true;
 		}
@@ -6287,6 +6516,7 @@ static void ss_setup(const char* rom, const char* code) {
 		const MapProfile* cp = profile_find(code);
 		ctlProf = cp && (cp->controls.fourFace || cp->controls.snes.bottom) ? cp : NULL;
 		tallSupported = cp && cp->logoOnly && (cp->tall.on[0].addr || cp->climb.on[0].addr);
+		cpuBoostSupported = cp && cp->cpuSpeed > 0 && cp->cpuSpeed != 100 && emu_cpu_speed_supported();
 		snesHere = false;
 		fb_load(); /* GEN-10 */
 		if (ctlProf) {
@@ -6297,6 +6527,7 @@ static void ss_setup(const char* rom, const char* code) {
 #ifdef __ANDROID__
 	if (cfg->map) android_set_pinning(cfg->pinCores);
 #endif
+	ui_set_game_alone(second_logo_only_game(code)); /* HW-14 (before second_open: it may cut the display again) */
 	second_open(rom, code, nScreens); /* (second.c) */
 	if (cfg->map) {
 		const MapProfile* lp = profile_find(code);
@@ -6307,14 +6538,21 @@ static void ss_setup(const char* rom, const char* code) {
 
 /* the textures the second screen's set-up needs (again after a switch) */
 static void ss_textures(void) {
+	/* (hud_layers: the HUD drawn from layers, hud_layers.c; not on Android, whose screens are drawn from recorded calls: see ui.c) */
+#ifdef __ANDROID__
+	hud.hooks.layers = NULL;
+#else
+	hud.hooks.layers = hud_layers_open(cfg->hudLayers ? hud.hudProf : NULL);
+#endif
+	hud.hudBaseKey = 0;
 	for (int i = 0; i < nViews; ++i) {
 		if (mapTex[i]) SDL_DestroyTexture(mapTex[i]);
 		if (combatTex[i]) SDL_DestroyTexture(combatTex[i]);
-		if (hudTex[i]) SDL_DestroyTexture(hudTex[i]);
+		if (hudTex[i] && (i == 0 || hudTex[i] != hudTex[0])) SDL_DestroyTexture(hudTex[i]);
 		mapTex[i] = SDL_CreateTexture(views[i].ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, sec.mapW, sec.mapH);
 		combatTex[i] = hud.combatProf ? SDL_CreateTexture(views[i].ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, sec.mapW, sec.mapH) : NULL;
 		if (combatTex[i]) SDL_SetTextureBlendMode(combatTex[i], SDL_BLENDMODE_NONE);
-		hudTex[i] = hud.hudProf ? SDL_CreateTexture(views[i].ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, HUD_CW, HUD_CH) : NULL;
+		hudTex[i] = hud.hudProf && !hud.hooks.layers ? (HUD_TEX_SHARED && i > 0 ? hudTex[0] : SDL_CreateTexture(views[i].ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, HUD_CW, HUD_CH)) : NULL;
 		if (hudTex[i]) SDL_SetTextureBlendMode(hudTex[i], SDL_BLENDMODE_NONE);
 		SDL_SetTextureBlendMode(mapTex[i], SDL_BLENDMODE_NONE);
 	}
@@ -6325,6 +6563,7 @@ static void ss_textures(void) {
  * picture again (the game's comes with the next frame). */
 static const char* romPath;
 static Uint32 lastLoop; /* the last pass of the play loop (SDL_GetTicks) */
+static void show_hud(const uint32_t* canvas);
 static void rebuild_textures(void) {
 	for (int i = 0; i < nViews; ++i) {
 		if (gameTex[i]) SDL_DestroyTexture(gameTex[i]);
@@ -6332,14 +6571,15 @@ static void rebuild_textures(void) {
 		if (gameTex[i]) SDL_SetTextureBlendMode(gameTex[i], SDL_BLENDMODE_NONE);
 	}
 	ss_textures();
-	if (emu.fb) for (int i = 0; i < nViews; ++i) ui_update_texture(gameTex[i], game_tex_px(emu.fb), game_tex_pitch());
+	if (emu_fb_ready(&emu)) for (int i = 0; i < nViews; ++i) game_upload(i, NULL, GBA_W);
 	if (sec.mapShownIdx >= 0) {
 		int idx = sec.mapShownIdx;
 		sec.overDirty = true;
 		upload_map_frame(idx);
 	}
 	if (hud.combatMade) make_combat_canvas();
-	if (hud.hudProf) for (int i = 0; i < nViews; ++i) ui_update_texture(hudTex[i], hud.hudCanvas, HUD_CW * 4);
+	if (hud.hudProf && hud.hooks.layers) hud_layers_stale();
+	else if (hud.hudProf) show_hud(hud.hudCanvas);
 	ui_free_image(logoTex);
 	if (romPath && ui_load_logo(cfg, romPath, emu.gameCode, emu.romCrc, logoTex, &logoW, &logoH, &logoPixel)) make_logo_canvas();
 	else make_logo_canvas();
@@ -6399,6 +6639,7 @@ static void logo_refresh(void) {
 	logoSub = 1;
 	bool got = ui_load_logo(cfg, romPath, emu.gameCode, emu.romCrc, logoTex, &logoW, &logoH, &logoPixel);
 	logoProvisional = ui_logo_provisional();
+	hud_logo_prime();
 	if (!got) return;
 	make_logo_canvas();
 	second_logo_changed(); /* (second.c: every picture the logo is in made again) */
@@ -6412,6 +6653,8 @@ static void logo_refresh(void) {
 typedef struct {
 	int audioMs;                /* the sound delay in use: the setting, raised a step when the sound keeps running dry (audio_auto; only for this run, the setting is left alone) */
 	int targetQueued;           /* the queue's target, in sample frames */
+	int baseMs;                 /* the setting's delay: a raised one comes back down to it (issue #36) */
+	uint64_t lastDry;           /* the frame the sound last ran dry */
 	uint64_t quietUntil;        /* no dry-queue counting before this frame: the sound was being started again (a menu, a rewind) */
 	uint64_t dryWindowStart;
 	int dryQueueBefore, dryEvents;
@@ -6431,7 +6674,7 @@ typedef struct {
 	bool autoRaise;             /* cfg->audioAuto */
 } HealthFrame;
 static void health_init(Health* h, int audioLatencyMs, int freq) {
-	*h = (Health) { .audioMs = audioLatencyMs, .targetQueued = freq * audioLatencyMs / 1000, .dryQueueBefore = 1,
+	*h = (Health) { .audioMs = audioLatencyMs, .baseMs = audioLatencyMs, .targetQueued = freq * audioLatencyMs / 1000, .dryQueueBefore = 1,
 		            .queueLo = 1 << 30, .queueHi = -1, .preemptT0 = thread_preemptions(), .windowT0 = SDL_GetPerformanceCounter() };
 	/* (the file-wide counts the reports read start again too: a game closed
 	 * before its first report left its stalls and times in them) */
@@ -6455,6 +6698,7 @@ static void health_frame(Health* h, const HealthFrame* in) {
 	if (ff || rewinding || dropAudio) h->quietUntil = frameNow + 150;
 	if (audio && in->autoRaise && frameNow > 120 && frameNow >= h->quietUntil) {
 		if (queuedNow == 0 && h->dryQueueBefore > 0) {
+			h->lastDry = frameNow;
 			if (!h->dryEvents || frameNow - h->dryWindowStart > 600) h->dryWindowStart = frameNow, h->dryEvents = 0;
 			if (++h->dryEvents >= 3) {
 				static const int steps[] = { 32, 64, 96, 128, 192 };
@@ -6474,6 +6718,21 @@ static void health_frame(Health* h, const HealthFrame* in) {
 			}
 		}
 		h->dryQueueBefore = queuedNow;
+		/* A raised delay comes back down a step after 15 s with the sound
+		 * never running dry (issue #36: one bad moment on GammaOS left the sound
+		 * 150 ms late for the rest of the game; then a minute a step, still over
+		 * a minute of late sound after a few slow seconds) */
+		if (h->audioMs > h->baseMs && frameNow > SDL_max(h->lastDry, h->quietUntil) + 900) { /* (not a difference: quietUntil can be ahead of now) */
+			static const int steps[] = { 32, 64, 96, 128, 192 };
+			int to = h->baseMs;
+			for (size_t k = 0; k < sizeof(steps) / sizeof(steps[0]); ++k)
+				if (steps[k] < h->audioMs && steps[k] > to) to = steps[k];
+			fprintf(stderr, "frame %llu: the sound hasn't run dry for 15 s: sound delay lowered from %d to %d ms\n",
+			        (unsigned long long) frameNow, h->audioMs, to);
+			h->audioMs = to;
+			h->targetQueued = in->freq * h->audioMs / 1000;
+			h->lastDry = frameNow; /* (another 15 s before the next step) */
+		}
 	} else {
 		h->dryQueueBefore = 1;
 	}
@@ -6508,6 +6767,10 @@ static void health_frame(Health* h, const HealthFrame* in) {
 			if (stallCount) fprintf(stderr, "; %d stall(s) over %d ms, the longest %.0f ms", stallCount, STALL_MS, stallWorst);
 			if (h->dropped) fprintf(stderr, "; sound thrown away on %d frame(s) (queue too long)", h->dropped);
 			if (keptTotal) fprintf(stderr, "; %u frame(s) run while the screen held a frame up", keptTotal);
+#ifndef __wasi__
+			if (keeper.capped) fprintf(stderr, "; %u hold(s) past %.2f s: the game waited for the screen", keeper.capped, KEEPER_CAP_S);
+			keeper.capped = 0;
+#endif
 			fputc('\n', stderr);
 		}
 		h->underruns = h->slow = h->captureBusy = h->dropped = h->frames = h->emuFrames = 0;
@@ -6583,6 +6846,7 @@ static SDL_AudioDeviceID open_game_audio(SDL_AudioSpec* want) {
 
 /* (second.h hook) the second screen's picture, put up as it is */
 static void show_picture(const uint32_t* px) {
+	tallHavePending = false; /* (a tall view's picture not yet up is older than this one) */
 	for (int i = 0; i < nViews; ++i) ui_update_texture(mapTex[i], px, sec.mapW * 4);
 }
 
@@ -6590,8 +6854,17 @@ static void show_picture(const uint32_t* px) {
  * screen, whether there's a texture for the fights' picture, and the
  * backdrop's debug dump */
 static void show_hud(const uint32_t* canvas) {
-	for (int i = 0; i < nViews; ++i) ui_update_texture(hudTex[i], canvas, HUD_CW * 4);
+	for (int i = 0; i < nViews; ++i) {
+		if (!(HUD_TEX_SHARED && i > 0 && hudTex[i] == hudTex[0])) ui_update_texture(hudTex[i], canvas, HUD_CW * 4);
+	}
 }
+#if HUD_TEX_SHARED
+static void show_hud_rows(const uint32_t* canvas, int y0, int rows) {
+	ui_update_texture_rows(hudTex[0], canvas, HUD_CW * 4, y0, rows);
+}
+#else
+#define show_hud_rows NULL
+#endif
 static void show_combat(const uint32_t* px) {
 	for (int i = 0; i < nViews; ++i) {
 		if (combatTex[i]) ui_update_texture(combatTex[i], px, sec.mapW * 4);
@@ -6640,14 +6913,21 @@ enum GameExit game_run(Config* c, const char* rom, bool fromLibrary) {
 }
 
 static enum GameExit game_run_inner(Config* c, const char* rom, bool fromLibrary) {
+	double tG = trace_ms();
+	traceGameT0 = tG;
+	trace_phase("game-load");
+	trace("game: loading %s", rom);
 	cfg = c;
+	sec.lateness = 1;
+	sec.captureFrames = sec.lastCaptureFrames = 0;
+	config_apply_core_env(c);
 	tallLiveAtStart = cfg->tallLive;
 	debug = getenv("GBADS_DEBUG") != NULL;
 	romPath = rom, lastLoop = 0;
 	/* what the second screen reads, and how it puts its pictures up (second.h) */
 	sec.emu = &emu, sec.cfg = cfg, sec.debug = debug, sec.romPath = romPath;
 	sec.hooks = (SecondHooks) { show_picture, tall_show, logo_load, logo_free };
-	hud.hooks = (HudHooks) { show_hud, show_combat, has_combat, save_bmp };
+	hud.hooks = (HudHooks) { show_hud, show_combat, has_combat, save_bmp, show_hud_rows, hud.hooks.layers };
 	/* tests (tools/regress.py's driver cases): the module's calls traced, and what the screens show at each screenshot */
 	if (getenv("GBADS_MODULE_TRACE") && second_trace_begin(getenv("GBADS_MODULE_TRACE"))) ui_on_shot(second_trace_shot);
 	game_paths(cfg, rom, &gp);
@@ -6658,11 +6938,50 @@ static enum GameExit game_run_inner(Config* c, const char* rom, bool fromLibrary
 	gbAskOpen = false;
 	patches_setup(rom); /* GEN-9: the patches folder, what's on, and the plan every core opens the ROM with */
 	profile_set_rom(NULL, 0);
+#ifdef __3DS__
+	/* (again for each game: the bench's per-job options) */
+	host_set_cores(cfg->sideCore, cfg->captureCore, cfg->aheadCore, cfg->videoCore, cfg->core1Limit, false);
+	host_set_video_wake(cfg->videoWake);
+	host_set_lines_first(cfg->linesFirst);
+	host_set_capture_priority(cfg->capturePriority);
+	host_set_cpu_tile(cfg->cpuTile);
+	host_set_async_upload(cfg->asyncUpload);
+	host_set_gpu_twin(cfg->gpuTwin);
+	host_set_twin_check(cfg->twinCheck);
+	host_set_raw_picture(cfg->rawPicture);
+	host_set_raw_check(cfg->rawCheck);
+	host_set_tex_check(cfg->texCheck);
+#endif
+	emuRenderWorkers = cfg->renderWorkers == 2 ? 2 : 1;
+#ifdef __3DS__
+	{
+		/* the second drawing thread is on the fourth core, a step above the
+		 * hidden copy there: with one, Yoshi's Island's status screen took
+		 * 6-11 s to capture (50 ms on its own), caught half drawn. So two only
+		 * for a game without a hidden copy (Mario Kart: logo only, a HUD) */
+		uint8_t hdr[0xB0];
+		char code[5] = "";
+		if (emu_rom_header(rom, hdr, sizeof(hdr))) memcpy(code, hdr + 0xAC, 4);
+		const MapProfile* wp = code[0] ? profile_find(code) : NULL;
+		emuHiddenCopy = cfg->map && wp && !wp->logoOnly;
+		if (emuHiddenCopy) emuRenderWorkers = 1;
+	}
+#endif
 	save_backup(); /* (before the game opens it) */
-	if (!emu_open(&emu, rom, gp.sav, true)) {
-		ui_osd("Couldn't load the game");
+	emu_gbp = cfg->gbp; /* (issue #85: the game being played finds a Game Boy Player at its boot) */
+	tG = trace_since("game load: settings, buttons and patch plan", tG);
+	bool opened = emu_open(&emu, rom, gp.sav, true);
+	if (!opened) {
+		ui_osd_long("Couldn't load the game");
 		return fromLibrary ? GAME_TO_LIBRARY : GAME_QUIT_APP;
 	}
+	tG = trace_since("game load: ROM and save opened (emu_open: file read / unzip, core reset)", tG);
+#ifdef __ANDROID__
+	{ /* issue #36: the system's memory settings, once */
+		static bool memSetupLogged;
+		if (!memSetupLogged) memSetupLogged = true, trace_memory_setup("at the first game");
+	}
+#endif
 	sun_load();
 	profile_set_rom(emu.gameCode, emu.romCrc); /* (a known colour patch: the profile's colours as it draws them) */
 	{
@@ -6707,8 +7026,10 @@ static enum GameExit game_run_inner(Config* c, const char* rom, bool fromLibrary
 			fprintf(stderr, "ra: waited %u ms for the achievements before starting\n", (unsigned) (SDL_GetTicks() - t0));
 		}
 	}
+	tG = trace_since("game load: achievements (RetroAchievements: see its own lines)", tG);
 	cheats_load(&cheats, cfg, rom, emu.gameCode, gp.cheats);
 	if (cheats_on(&cheats)) cheats_sync();
+	tG = trace_since("game load: cheats", tG);
 	cheatsOpen = false;
 	patchesOpen = false;
 	ovl_close_all();
@@ -6735,12 +7056,15 @@ static enum GameExit game_run_inner(Config* c, const char* rom, bool fromLibrary
 		/* One display, pixel perfect: a game with nothing for a second screen gets the whole display */
 		ui_focus_alone(!cfg->map || !gp);
 	}
+	tG = trace_since("game load: bookkeeping before the second screen", tG);
 	ss_setup(rom, sec.subCode);
+	tG = trace_since("game load: second screen set up (map capture thread, live view copies, HUD)", tG);
 	for (int i = 0; i < nViews; ++i) {
 		gameTex[i] = SDL_CreateTexture(views[i].ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, game_tex_w(), game_tex_h());
 		SDL_SetTextureBlendMode(gameTex[i], SDL_BLENDMODE_NONE);
 	}
 	ss_textures();
+	tG = trace_since("game load: game textures", tG);
 	unsigned bc = (unsigned) strtoul(cfg->borderColor, NULL, 16);
 	borderColor = (SDL_Color) { (bc >> 16) & 0xFF, (bc >> 8) & 0xFF, bc & 0xFF, 255 };
 	overlayMode[0][0] = overlayMode[1][0] = 0;
@@ -6749,6 +7073,9 @@ static enum GameExit game_run_inner(Config* c, const char* rom, bool fromLibrary
 	logoSub = 1;
 	if (ui_load_logo(cfg, rom, emu.gameCode, emu.romCrc, logoTex, &logoW, &logoH, &logoPixel) || emu_is_gb(&emu)) make_logo_canvas();
 	logoProvisional = ui_logo_provisional();
+	hud_logo_prime();
+	hud_logo_pictures();
+	tG = trace_since("game load: logo", tG);
 
 	memset(pageLen, 0, sizeof(pageLen));
 	memset(rowN, 0, sizeof(rowN));
@@ -6767,7 +7094,7 @@ static enum GameExit game_run_inner(Config* c, const char* rom, bool fromLibrary
 	page_add(PG_GAME, M_EXIT);
 	ui_color_correction(correction_mode()); /* (Display > Color Correction, for this session's pictures) */
 	ui_shader(shader_now());
-#define ROW(pg, key) rowKeys[pg][rowN[pg]++] = key
+#define ROW(pg, key) (rowN[pg] < ROW_MAX ? (void) (rowKeys[pg][rowN[pg]++] = (key)) : (void) fprintf(stderr, "menu: no room for %s\n", (key)))
 	if (emu_is_gb(&emu)) ROW(PG_DISPLAY, "gb_size"), ROW(PG_DISPLAY, "gb_scale"), ROW(PG_DISPLAY, "gb_palette"), ROW(PG_DISPLAY, "gb_dual"), ROW(PG_DISPLAY, "gb_border"), ROW(PG_DISPLAY, "gb_correction"), ROW(PG_DISPLAY, "gb_ghosting"), ROW(PG_DISPLAY, "gb_shader"); /* (GB-2) */
 	ROW(PG_DISPLAY, "scale");
 	ROW(PG_DISPLAY, "map_scale");
@@ -6803,6 +7130,7 @@ static enum GameExit game_run_inner(Config* c, const char* rom, bool fromLibrary
 	ROW(PG_CONTROLS, "button_dpad_right");
 	ROW(PG_CONTROLS, "turbo_rate");
 	ROW(PG_CONTROLS, "rumble_strength");
+	ROW(PG_CONTROLS, "game_boy_player");
 	if (ctlProf) ROW(PG_CONTROLS, "@ctl"); /* (the quick bar's Controls picker and Sun row, for devices without touch) */
 	if (sunHere) ROW(PG_CONTROLS, "@sun");
 	ROW(PG_CONTROLS, "pause_menu"); /* (last: the rows above keep their places, issue #114) */
@@ -6813,6 +7141,7 @@ static enum GameExit game_run_inner(Config* c, const char* rom, bool fromLibrary
 	ROW(PG_SPEED, "rewind_seconds");
 	ROW(PG_SPEED, "fast_forward");
 	ROW(PG_SPEED, "ff_mute");
+	ROW(PG_SPEED, "cpu_boost");
 	ROW(PG_SPEED, "save_on_quit");
 	ROW(PG_SPEED, "auto_load");
 	ROW(PG_MAP, "map");
@@ -6860,8 +7189,10 @@ static enum GameExit game_run_inner(Config* c, const char* rom, bool fromLibrary
 		if (ui_touch_available()) ui_osd("Tap the screen or press HOME for the menu");
 		else ui_osd("Press %s for the menu", cfg->homeName[0] ? cfg->homeName : "HOME");
 	}
+	tG = trace_since("game load: save state loaded (resume) / menu rows", tG);
 	if (cfg->barPinned) barOpen = true, barSince = SDL_GetTicks(); /* (pinned: up from the start) */
 	rewind_setup();
+	tG = trace_since("game load: rewind buffer set up", tG);
 
 	/* The device runs at a fixed rate. The GBA's own rate follows the game's
 	 * sound settings (32768 Hz at power-on, 65536 Hz once Zero Mission is
@@ -6870,6 +7201,7 @@ static enum GameExit game_run_inner(Config* c, const char* rom, bool fromLibrary
 	 * rate of the moment made resumed games starve and fresh boots overflow. */
 	SDL_AudioSpec want;
 	SDL_AudioDeviceID audio = open_game_audio(&want);
+	tG = trace_since("game load: audio device opened", tG);
 	SDL_AudioStream* audioConv = NULL;
 	int convFrom = 0;
 	Health hl; /* (the sound delay in use, and the health report's counts: for this session) */
@@ -6910,7 +7242,12 @@ static enum GameExit game_run_inner(Config* c, const char* rom, bool fromLibrary
 	android_set_pinning(cfg->pinCores);
 	android_pin_game_thread();
 #endif
+	trace("game: loaded, entering the loop (%.0f ms since loading began; the map's first capture and logo may still be running)", trace_ms() - traceGameT0);
+	trace_memory("game loaded");
+	trace_phase("game");
+	const char* tracePh = "game";
 	while (!done) {
+		Uint64 loopT0 = SDL_GetPerformanceCounter(); /* (before the wait for the frame buffer's thread: capture_throttle counts it) */
 		{
 			/* the last iteration, if it was a stall (issue #50) */
 			Uint64 t = SDL_GetPerformanceCounter();
@@ -6918,6 +7255,18 @@ static enum GameExit game_run_inner(Config* c, const char* rom, bool fromLibrary
 			const LoopMarks* p = &loopCur;
 			int queueMs = audio ? (int) (SDL_GetQueuedAudioSize(audio) / 4 * 1000 / want.freq) : 0;
 			double gap = p->valid ? (double) (t - p->top) * msPer : 0;
+			if (p->valid && gap < 5000) {
+				TRACE_ADD("loop.interval", gap); /* top to top: the frames' spacing */
+				if (gap > 20.0) TRACE_ADD("loop.over20ms", gap);
+				if (gap > 33.4) TRACE_ADD("loop.over33ms", gap);
+				TRACE_ADD("loop.wait_ahead", (double) (p->synced - p->top) * msPer);
+				TRACE_ADD("loop.sleep", (double) (p->end - p->sleep0) * msPer);
+				TRACE_ADD("audio.queue_ms", queueMs);
+			}
+		{
+			const char* wantPh = menuOpen ? "menu" : "game";
+			if (tracePh != wantPh) tracePh = wantPh, trace_phase(wantPh);
+		}
 			if (gap > STALL_MS && gap < 5000) {
 				++stallCount;
 				if (gap > stallWorst) stallWorst = gap;
@@ -6944,6 +7293,7 @@ static enum GameExit game_run_inner(Config* c, const char* rom, bool fromLibrary
 		second_frame_start(); /* (second.c: a loaded state's second screen put back) */
 		bug_tick();
 		Uint64 workT0 = SDL_GetPerformanceCounter(); /* this frame's work, without the wait at the end */
+		Uint64 preM1 = workT0, preM2 = workT0, preM3 = workT0; /* (where "pre" went, for bench_pre_note) */
 		long preempt0 = thread_preemptions();
 		double cpuMs0 = thread_cpu_ms();
 		if (((!logoTex[0] && !logoTex[1]) || logoProvisional) && logo_generation() != logoGen) {
@@ -6972,6 +7322,7 @@ static enum GameExit game_run_inner(Config* c, const char* rom, bool fromLibrary
 		}
 		ui_tick();
 		ui_read_buttons();
+		preM1 = SDL_GetPerformanceCounter();
 		{
 			const char* ld = ui_script_load();
 			if (ld && !state_load(ld)) fprintf(stderr, "could not load %s\n", ld);
@@ -7584,8 +7935,8 @@ static enum GameExit game_run_inner(Config* c, const char* rom, bool fromLibrary
 				SDL_ClearQueuedAudio(audio);
 			}
 		}
-		if (wasMenu && !menuOpen && gb_colours_changed()) {
-			menuOpen = true, gbAskOpen = true, gbAskSel = 0; /* (GB-6, GB-7: restart now, or discard the changes) */
+		if (wasMenu && !menuOpen && restart_wanted()) {
+			menuOpen = true, gbAskOpen = true, gbAskSel = 0; /* (GB-6, GB-7, GEN-26: restart now, or discard the changes) */
 		}
 		if (wasMenu && !menuOpen) {
 			if (noteOpen) note_done(true); /* (closed some other way: saved with what's typed) */
@@ -7675,53 +8026,7 @@ static enum GameExit game_run_inner(Config* c, const char* rom, bool fromLibrary
 				if (hkBtn[i] >= 0 && btnNow[hkBtn[i]]) suppress[hkBtn[i]] = true;
 			}
 		}
-		if (!btnNow[modBtn] || modIsGame || ffMod) {
-			/* the SNES layout only where it applies (Super Mario Advance 2: in
-			 * a level; on the world map R switches Mario and Luigi, and only A
-			 * enters a level) */
-			bool snes = ctl_four() && ctl_snes() && snesHere;
-			if (snes) {
-				/* by position, as the profile says (Super Mario Advance 2: B
-				 * bottom jumps, Y left runs, A right and X top spin jump) */
-				const typeof(ctlProf->controls.snes)* sn = &ctlProf->controls.snes;
-				int right = cfg->abSwap ? B_B : B_A, bottom = cfg->abSwap ? B_A : B_B;
-				if (HELD(right)) keys |= sn->right;
-				if (HELD(bottom)) keys |= sn->bottom;
-				if (HELD(B_X)) keys |= sn->top;
-				if (HELD(B_Y)) keys |= sn->left;
-			} else if (ctl_four() && !ctl_snes()) {
-				/* by position: top A, bottom B, left L, right R (on the RG DS
-				 * the top face button arrives as X, the left one as Y) */
-				int right = cfg->abSwap ? B_B : B_A, bottom = cfg->abSwap ? B_A : B_B;
-				if (HELD(B_X)) keys |= K_A;
-				if (HELD(bottom)) keys |= K_B;
-				if (HELD(B_Y)) keys |= K_L;
-				if (HELD(right)) keys |= K_R;
-			} else {
-				keys |= fb_keys(true); /* the player's choices (GEN-10), else ab_swap's */
-			}
-			if (HELD(B_START) && modBtn != B_START && comboHold != B_START) keys |= K_START;
-			if (HELD(B_SELECT) && modBtn != B_SELECT && comboHold != B_SELECT) keys |= K_SELECT;
-			if (snes) {
-				/* both shoulders are GBA L, panning the camera their own way */
-				if (HELD(B_L)) keys |= K_L | KX_PAN_L;
-				else if (HELD(B_R)) keys |= K_L | KX_PAN_R;
-			} else {
-				keys |= fb_keys(false); /* L, R and the D-pad, as chosen (GEN-10) */
-				static bool told;
-				if (!told && ctl_four() && ctl_snes() && (HELD(B_L) || HELD(B_R))) {
-					told = true; /* (for reports: once) */
-					fprintf(stderr, "controls: SNES chosen, but the GBA layout here (game mode %02x, paused %02x)\n",
-					        emu_read8(&emu, ctlProf->controls.snes.when[0].addr), emu_read8(&emu, ctlProf->controls.snes.when[2].addr));
-				}
-			}
-			if (snes) {
-				if (HELD(B_UP)) keys |= K_UP;
-				if (HELD(B_DOWN)) keys |= K_DOWN;
-				if (HELD(B_LEFT)) keys |= K_LEFT;
-				if (HELD(B_RIGHT)) keys |= K_RIGHT;
-			}
-		}
+		keys |= build_keys(btnNow, modBtn, modIsGame, ffMod, comboHold);
 		if (modPulse > 0) keys |= modBtn == B_START ? K_START : K_SELECT, --modPulse;
 		if (comboPulse[0] > 0) keys |= K_SELECT, --comboPulse[0];
 		if (comboPulse[1] > 0) keys |= K_START, --comboPulse[1];
@@ -7765,6 +8070,7 @@ static enum GameExit game_run_inner(Config* c, const char* rom, bool fromLibrary
 		 * which is what made the lag worse every time. */
 		int queuedNow = audio ? (int) (SDL_GetQueuedAudioSize(audio) / 4) : 0;
 		bool dropAudio = queuedNow > hl.targetQueued * 3; /* hard cap on drift */
+		preM2 = SDL_GetPerformanceCounter();
 		/* Health report (always on, every 5 s when something went wrong), and the sound delay
 		 * raised when the sound keeps running dry */
 		health_frame(&hl, &(HealthFrame) { .frame = sec.frame, .queuedNow = queuedNow, .freq = want.freq, .audio = audio != 0,
@@ -7773,6 +8079,7 @@ static enum GameExit game_run_inner(Config* c, const char* rom, bool fromLibrary
 		if (debug && audio && sec.frame % 30 == 0) {
 			fprintf(stderr, "audio queue %d ms%s\n", queuedNow * 1000 / want.freq, ff ? " (ff)" : "");
 		}
+		preM3 = SDL_GetPerformanceCounter();
 		Uint64 emuT0 = SDL_GetPerformanceCounter(), raT = 0, audT = 0;
 		double emuCpu0 = thread_cpu_ms();
 		if (rewinding) {
@@ -7865,6 +8172,7 @@ static enum GameExit game_run_inner(Config* c, const char* rom, bool fromLibrary
 		Uint64 emuT1 = SDL_GetPerformanceCounter();
 		double emuCpu1 = thread_cpu_ms();
 		emuTicks += emuT1 - emuT0;
+		double benchEmuMs = (emuT1 - emuT0) * 1000.0 / SDL_GetPerformanceFrequency();
 		++sec.frame;
 		/* the game's motor, at the player's strength (issue #83); not while rewinding or fast-forwarding
 		 * (a frame in the loop isn't a frame of the game's time), and a paused game stops by itself:
@@ -7873,6 +8181,8 @@ static enum GameExit game_run_inner(Config* c, const char* rom, bool fromLibrary
 		{ /* (the log says what the game did, for a device that doesn't buzz) */
 			static bool rumbleSaid, stopSaid;
 			if (rumbleSaid && !stopSaid && emu_rumble_level(&emu) <= 0) stopSaid = true, fprintf(stderr, "rumble: the game stopped rumble (frame %llu)\n", (unsigned long long) sec.frame);
+			static bool gbpSaid;
+			if (!gbpSaid && emu_gbp_found(&emu)) gbpSaid = true, fprintf(stderr, "rumble: the game found a Game Boy Player (frame %llu; game_boy_player %d)\n", (unsigned long long) sec.frame, cfg->gbp); /* (issue #85) */
 			if (!rumbleSaid && emu_rumble_level(&emu) > 0) rumbleSaid = true, fprintf(stderr, "rumble: the game asked for rumble (frame %llu, level %.2f, strength %d%%, motor %.2f)\n", (unsigned long long) sec.frame, emu_rumble_level(&emu), cfg->rumbleStrength, emu_rumble_level(&emu) * SDL_clamp(cfg->rumbleStrength, 0, 100) / 100.0f);
 		}
 		/* the rewind buffer: a state every second emulated frame */
@@ -7908,22 +8218,29 @@ static enum GameExit game_run_inner(Config* c, const char* rom, bool fromLibrary
 		Uint64 drawT0 = SDL_GetPerformanceCounter();
 		double drawCpu0 = thread_cpu_ms();
 		/* frame buffer: start the next frame now; this one is drawn from a copy */
-		const uint32_t* shownFb = emu.fb;
+		int shownPitch = GBA_W;
+		const uint32_t* shownFb = emu_fb_rows(&emu, &shownPitch); /* (the 3DS's raw_picture: rows 256 words apart) */
 		/* (Pokemon Pinball's tall view always: two copies of the game beside
 		 * it only keep full speed with the frame emulated alongside the drawing) */
 		if ((cfg->frameBuffer || tallProf || sec.climbProf) && !ff && !rewinding) {
-			memcpy(aheadFb, emu.fb, sizeof(aheadFb));
-			if (ahead_start(keys)) aheadInFlight = true, shownFb = aheadFb;
+			emu_fb_copy(&emu, aheadFb);
+			if (ahead_start(keys)) aheadInFlight = true, shownFb = aheadFb, shownPitch = GBA_W;
 		}
-		if (hud.mirrorOn && hud.mirrorHave) shownFb = hud.mirrorHeld; /* (hud.mirror: the picture from before) */
-		if (tallLive) shownFb = cfg->swap ? tallBot : tallTop; /* (profile.tall: the table's upper half on the top screen) */
-		if (ghost_mode() != GH_OFF) shownFb = ghost_frame(shownFb, ghost_mode());
-		if (dots_on()) shownFb = dots_filter(shownFb);
+		if (hud.mirrorOn && hud.mirrorHave) shownFb = hud.mirrorHeld, shownPitch = GBA_W; /* (hud.mirror: the picture from before) */
+		if (tallLive) shownFb = cfg->swap ? tallBot : tallTop, shownPitch = GBA_W; /* (profile.tall: the table's upper half on the top screen) */
+		if (ghost_mode() != GH_OFF) shownFb = ghost_frame(shownFb && shownPitch == GBA_W ? shownFb : emu_fb(&emu), ghost_mode()), shownPitch = GBA_W;
+		if (dots_on()) shownFb = dots_filter(shownFb && shownPitch == GBA_W ? shownFb : emu_fb(&emu)), shownPitch = GBA_W;
+#ifdef __3DS__
+		emu_fb_to_gpu(&emu, ff || rewinding);
+#endif
 		/* only the view the game is on needs it (all of them right after a swap,
 		 * since the menu draws the game without uploading) */
+		double trU0 = trace_ms();
+		tall_flush(); /* (issue #36: the live view's picture, kept by tall_show) */
 		for (int i = 0; i < nViews; ++i) {
-			if (gameTexAll || i == screens[game_screen()].view) ui_update_texture(gameTex[i], game_tex_px(shownFb), game_tex_pitch());
+			if (gameTexAll || i == screens[game_screen()].view) game_upload(i, shownFb, shownPitch);
 		}
+		TRACE_ADD("loop.tex_upload", trace_ms() - trU0);
 		gameTexAll = false;
 		/* (tests, GBADS_DRAW_SHOTS_ONLY: only the frames a screenshot or a
 		 * touch needs are drawn) */
@@ -7935,6 +8252,7 @@ static enum GameExit game_run_inner(Config* c, const char* rom, bool fromLibrary
 				if (budget < 0) budget = getenv("GBADS_DRAW_BUDGET") ? atof(getenv("GBADS_DRAW_BUDGET")) : frameSec * 1000.0 * 0.7;
 				ui_present_budget(ff ? -1 : screens[game_screen()].view, workT0, budget);
 			}
+			double trD0 = trace_ms();
 			ui_clear();
 			draw_game();
 			if (shotPending) {
@@ -7951,8 +8269,11 @@ static enum GameExit game_run_inner(Config* c, const char* rom, bool fromLibrary
 			/* (the keeper: the game and its sound go on if this is held up; not
 			 * for tests, whose frames are counted exactly) */
 			const bool keep = cfg->keepSound && audio && !ff && !rewinding && !noPace && !ui_scripted();
-			if (keep) keeper_arm(keys, audio, want.freq, hl.targetQueued * 3, aheadInFlight ? 1 : 0);
+			if (keep) keeper_arm(keys, audio, want.freq, hl.targetQueued * 3, aheadInFlight ? 1 : 0, modBtn, modIsGame, ffMod, comboHold);
+			double trD1 = trace_ms();
+			TRACE_ADD("loop.draw_calls", trD1 - trD0); /* drawing the pictures (before the buffers are shown) */
 			ui_present();
+			TRACE_ADD("loop.present_call", trace_ms() - trD1); /* ui_present: the screens' buffer swaps */
 			if (keep) {
 				int kept = keeper_disarm();
 				if (kept) {
@@ -7967,6 +8288,19 @@ static enum GameExit game_run_inner(Config* c, const char* rom, bool fromLibrary
 		}
 		Uint64 drawT1 = SDL_GetPerformanceCounter();
 		drawTicks += drawT1 - drawT0;
+		bench_frame(sec.frame, benchEmuMs, (drawT1 - drawT0) * 1000.0 / SDL_GetPerformanceFrequency(),
+		            (drawT0 - emuT1) * 1000.0 / SDL_GetPerformanceFrequency(), sec.mc && mapcap_busy(sec.mc),
+		            (emuT0 - workT0) * 1000.0 / SDL_GetPerformanceFrequency(), (drawT1 - workT0) * 1000.0 / SDL_GetPerformanceFrequency());
+		{
+			const double toMs = 1000.0 / (double) SDL_GetPerformanceFrequency();
+			bench_pre_note(sec.frame, (double) (emuT0 - workT0) * toMs, (double) (preM1 - workT0) * toMs, (double) (preM2 - preM1) * toMs,
+			               (double) (preM3 - preM2) * toMs, (double) (emuT0 - preM3) * toMs);
+		}
+		bench_check(&emu, sec.frame);
+		if (cfg->captureThrottle > 0 && !ff) {
+			double over = (double) (drawT1 - loopT0) / SDL_GetPerformanceFrequency() / frameSec;
+			sec.lateness += (SDL_max(over, 1.0) - sec.lateness) / 32;
+		}
 		{
 			const double msPer = 1000.0 / (double) SDL_GetPerformanceFrequency();
 			int vTop = screens[0].view, vBot = nScreens > 1 ? screens[1].view : vTop;
@@ -7979,6 +8313,17 @@ static enum GameExit game_run_inner(Config* c, const char* rom, bool fromLibrary
 		{
 			double msPer = 1000.0 / (double) SDL_GetPerformanceFrequency();
 			double total = (double) (drawT1 - workT0) * msPer;
+			if (traceOn && !ff && !rewinding) {
+				int tvTop = screens[0].view, tvBot = nScreens > 1 ? screens[1].view : tvTop;
+				TRACE_ADD("loop.work", total); /* all of a frame's work, not the sleep */
+				TRACE_ADD("loop.input", (double) (emuT0 - workT0) * msPer);
+				TRACE_ADD("loop.emu", (double) (emuT1 - emuT0 - raT) * msPer);
+				TRACE_ADD("loop.emu_sound", (double) audT * msPer); /* (of the emulation: the sound hand-off) */
+				TRACE_ADD("loop.map_etc", (double) (drawT0 - emuT1) * msPer);
+				TRACE_ADD("loop.draw", (double) (drawT1 - drawT0) * msPer);
+				TRACE_ADD("loop.present_top", ui_last_present_ms(tvTop));
+				if (tvBot != tvTop) TRACE_ADD("loop.present_bottom", ui_last_present_ms(tvBot));
+			}
 			/* matched, each frame includes the wait for the display's refresh:
 			 * only one that missed its refresh (about two frames long) is slow */
 			if (!ff && !rewinding && pacedHz > 0 && total > frameSec * 1000.0 * 1.4) ++pacedMisses;
@@ -8012,6 +8357,8 @@ static enum GameExit game_run_inner(Config* c, const char* rom, bool fromLibrary
 #ifdef __ANDROID__
 		if (sec.frame == 1) fprintf(stderr, "startup: first frame shown\n");
 #endif
+		if (sec.frame == 1 || sec.frame == 60 || sec.frame == 300 || sec.frame == 1800)
+			trace("game: frame %llu shown, %.0f ms after loading began", (unsigned long long) sec.frame, trace_ms() - traceGameT0);
 
 		/* ---- pacing: real-time clock nudged by audio queue depth */
 		double now = SDL_GetPerformanceCounter() / freq;
@@ -8048,6 +8395,7 @@ static enum GameExit game_run_inner(Config* c, const char* rom, bool fromLibrary
 				}
 			}
 			if (debug) fprintf(stderr, "speed %.1f fps (%.0f%%)\n", fps, speedPct);
+			TRACE_ADD("loop.fps", fps);
 			fpsFrames = 0;
 			fpsT0 = now;
 			if (pacedHz > 0) {
@@ -8073,6 +8421,7 @@ static enum GameExit game_run_inner(Config* c, const char* rom, bool fromLibrary
 		if (next < now - 4 * frameSec) next = now;
 		if (noPace) next = now; /* benchmarking: run as fast as possible */
 #ifdef __ANDROID__
+		android_perf_ui(menuOpen); /* (a press in the menu asks for full speed: issue #36) */
 		android_perf_report((int64_t) ((SDL_GetPerformanceCounter() - workT0) * 1e9 / freq));
 #endif
 		double wait = next - now;
@@ -8083,6 +8432,10 @@ static enum GameExit game_run_inner(Config* c, const char* rom, bool fromLibrary
 		web_sleep(wait > 0 ? (unsigned) (wait * 1000) : 0);
 		logo_step(); /* (a logo a frame: the game's own, started without the game list) */
 #else
+		/* the core's spare-time work, while a millisecond is left */
+		if (!ff && !rewinding) {
+			while (wait > 0.001 && emu_idle_step(&emu)) wait = next - SDL_GetPerformanceCounter() / freq;
+		}
 		if (wait > 0) {
 			struct timespec ts = { 0, (long) (wait * 1e9) };
 			nanosleep(&ts, NULL);
@@ -8091,8 +8444,13 @@ static enum GameExit game_run_inner(Config* c, const char* rom, bool fromLibrary
 		loopCur.end = SDL_GetPerformanceCounter();
 	}
 
+	double tX = trace_ms();
+	trace_phase("game-exit");
+	trace("game exit: leaving after %llu frames", (unsigned long long) sec.frame);
 	keeper_stop();
+	tX = trace_since("game exit: sound keeper stopped", tX);
 	ahead_stop(); /* before anything else touches the core */
+	tX = trace_since("game exit: frame buffer worker stopped", tX);
 	ui_on_background(NULL);
 	ui_on_foreground(NULL);
 	ui_sync_view(-1);
@@ -8104,23 +8462,37 @@ static enum GameExit game_run_inner(Config* c, const char* rom, bool fromLibrary
 		bug_finish(noteOpen ? noteText : "", out, sizeof(out));
 		noteOpen = false;
 	}
+	tX = trace_since("game exit: pending bug report", tX);
 	auto_save();
+	tX = trace_since("game exit: resume state saved (auto_save)", tX);
 	ra_game_end();
+	tX = trace_since("game exit: achievements ended", tX);
 	if (audio) SDL_CloseAudioDevice(audio);
 	if (audioConv) SDL_FreeAudioStream(audioConv);
+	tX = trace_since("game exit: audio closed", tX);
 	ww_free();
 	second_close(); /* (second.c: the capture, the copies, the pictures; before emu_close) */
+	hud_logo_surface_drop();
+	hud_layers_close();
+	hud.hooks.layers = NULL;
+#ifdef __3DS__
+	host_checks_report();
+#endif
+	profile_live_end();
+	tX = trace_since("game exit: map capture thread stopped", tX);
 	emu_rewind_deinit();
 #ifdef __wasi__
 	webPlaying = false;
 #endif
 	ui_rumble(0);
+	tX = trace_since("game exit: live view copies closed", tX);
 	emu_close(&emu); /* flushes the battery save */
+	tX = trace_since("game exit: game closed (battery save flushed)", tX);
 	profile_set_rom(NULL, 0); /* (the game list's profiles are every ROM's, not this one's) */
 	for (int i = 0; i < nViews; ++i) {
 		SDL_DestroyTexture(gameTex[i]);
 		SDL_DestroyTexture(mapTex[i]);
-		if (hudTex[i]) SDL_DestroyTexture(hudTex[i]);
+		if (hudTex[i] && (i == 0 || hudTex[i] != hudTex[0])) SDL_DestroyTexture(hudTex[i]);
 		gameTex[i] = mapTex[i] = hudTex[i] = NULL;
 	}
 	ui_free_image(logoTex);
@@ -8132,5 +8504,13 @@ static enum GameExit game_run_inner(Config* c, const char* rom, bool fromLibrary
 	ui_free_image(bezelTex[0]);
 	ui_free_image(bezelTex[1]);
 	bezelKey[0][0] = bezelKey[1][0] = 0;
+#ifdef __3DS__
+	/* (the scaling pipeline's targets first made mid-game sat at the heap's peak, and let-go textures waited for the next
+	 * frame: they held malloc's break up, and no 32 MiB game could start after Baldur's Gate's live map, 2026-11-25) */
+	ui_textures_reset();
+	host_textures_free_now();
+#endif
+	trace_since("game exit: pictures freed", tX);
+	trace("game exit: done, %s", exitTo == GAME_QUIT_APP ? "closing the app" : "back to the game list");
 	return exitTo;
 }

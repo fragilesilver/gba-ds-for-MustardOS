@@ -21,6 +21,7 @@ static void trace(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 static void trace_open(int screens);
 static void trace_loaded(const uint8_t* block, size_t n);
 static void trace_step_end(void);
+static void trace_free_pictures(void);
 
 /* (only this file's: the steps second_open / second_step / second_close run) */
 /* the still map for "Map Animations: Off" into out (r->w * r->h), the pixels
@@ -31,6 +32,8 @@ static const uint32_t* second_fade(const uint32_t* px, size_t n, int level);
 /* once a frame, after the game's frame: when to capture the map, picking up a
  * finished capture, the pages, the profile's hideWhen / logoIf / liveView */
 static void map_refresh_step(void);
+static void live_view_step(const MapProfile* lvp);
+static const MapProfile* liveOnlyProf; /* a logo-only game's profile with a liveView (live_view_step from second_step) */
 /* a new map picture is in sec.mapRes (fresh: a capture; else kept with a state) */
 static void map_show_new(bool fresh);
 /* a logo-only game's screen copy (sec.snapProf), once a frame */
@@ -40,7 +43,7 @@ static void update_snapshot(void);
 static void second_reset(void);
 static void second_map_setup(const char* code, bool logoOnly);
 /* the frame is mostly dark (a fade) */
-static bool frame_is_dark(const uint32_t* fb);
+static bool frame_is_dark(Emu* e);
 /* a loaded state's block, not yet put back, dropped (second_open) */
 static void second_restore_drop(void);
 /* the climb view's counters (update_climb), started again by second_open */
@@ -49,6 +52,21 @@ static int climbBetween; /* frames of black since a level went, with the view st
 static bool climbBlackTop;
 
 SecondState sec = { .mapW = GBA_W, .mapH = GBA_H, .mapShownIdx = -1, .fadeLevel = 256, .tgWait = -1 };
+
+/* GEN-7: a state GBA DS saved for this game while the second screen showed
+ * the logo (its block, without a picture) leaves the picture from before the
+ * load up only until the first capture after it answers; if that brings
+ * none, or the game can't be captured there at all, the logo: never a
+ * picture from another moment (a party on the file menu, a soldier from
+ * another battle). A state without GBA DS's block (another emulator's, one
+ * from before GEN-7, the tests' fixtures) or another release's loads as
+ * before: the tests load fixtures to stand in for play going on.
+ * loadStaleAsked: that capture has been asked for. */
+static bool loadStale, loadStaleAsked;
+static void load_stale_set(bool pic) {
+	loadStale = !pic && sec.mc && sec.mapShownIdx >= 0;
+	loadStaleAsked = false;
+}
 
 void second_new_subject(void) {
 	trace("new_subject");
@@ -173,12 +191,12 @@ static void compose_still(const MapResult* r, int pick, uint32_t* out, unsigned 
 	free(queue);
 }
 
+static uint32_t* fadeBuf; /* (second_fade's; second_close frees it) */
+static size_t fadeN;
 /* A turn that waits (GEN-14): the picture at fade level (0 black .. 256 as
  * it is), in a buffer of its own kept between calls; px itself if there's
  * no room for one. (Was inline in game.c's upload_map_frame.) */
 static const uint32_t* second_fade(const uint32_t* px, size_t n, int level) {
-	static uint32_t* fadeBuf;
-	static size_t fadeN;
 	if (n > fadeN) {
 		uint32_t* grown = realloc(fadeBuf, n * 4);
 		if (!grown) return px; /* (the old buffer kept, not lost) */
@@ -193,11 +211,11 @@ static const uint32_t* second_fade(const uint32_t* px, size_t n, int level) {
 }
 
 /* One colour all over, nearly: a fade to black or to white, a blank screen. */
-bool frame_is_flat(const uint32_t* fb) {
+bool frame_is_flat(Emu* e, const uint32_t* fb) { /* (fb: a picture of its own; else the game's) */
 	long sum = 0, n = 0;
 	static int l[GBA_W * GBA_H / 7 + 1];
 	for (int i = 0; i < GBA_W * GBA_H; i += 7) {
-		uint32_t c = fb[i];
+		uint32_t c = fb ? fb[i] : emu_pixel_n(e, i);
 		l[n] = (int) ((c & 0xFF) + ((c >> 8) & 0xFF) + ((c >> 16) & 0xFF));
 		sum += l[n++];
 	}
@@ -206,15 +224,17 @@ bool frame_is_flat(const uint32_t* fb) {
 	return off * 20 < n; /* 95% within 12 a channel of the average */
 }
 
-static bool frame_is_dark(const uint32_t* fb) {
-	int bright = 0, total = 0;
-	for (int i = 0; i < GBA_W * GBA_H; i += 7) {
-		uint32_t c = fb[i];
-		int lum = ((c & 0xFF) + ((c >> 8) & 0xFF) * 2 + ((c >> 16) & 0xFF)) >> 2;
-		bright += lum > 40;
-		++total;
+static bool frame_is_dark(Emu* e) {
+	/* dark: under 1 bright pixel in 40 of the ones sampled; a lit picture says no after the first few hundred */
+	const int total = (GBA_W * GBA_H + EMU_DARK_STEP - 1) / EMU_DARK_STEP, most = (total - 1) / 40;
+	/* (the 3DS's render workers count them as they make the picture: read here, each sample of a dark one costs a cache miss) */
+	const int counted = emu_bright_samples(e);
+	if (counted >= 0) return counted <= most;
+	int bright = 0;
+	for (int i = 0; i < GBA_W * GBA_H; i += EMU_DARK_STEP) {
+		if (emu_bright(emu_pixel_n(e, i)) && ++bright > most) return false;
 	}
-	return bright * 40 < total;
+	return true;
 }
 
 /* put picture idx up: the HUD's pieces over it, faded during a turn that
@@ -311,7 +331,7 @@ static void map_refresh_step(void) {
 			emu_hide_sprites(sec.emu, sec.hideWhenOn ? sec.hideWhenProf->hideSprites : NULL, sec.hideWhenOn ? sec.hideWhenN : 0);
 			if (sec.debug) fprintf(stderr, "frame %llu: sprite hiding %s\n", (unsigned long long) sec.frame, sec.hideWhenOn ? "on" : "off");
 		}
-		bool dark = frame_is_dark(sec.emu->fb);
+		bool dark = frame_is_dark(sec.emu);
 		if (sec.refresh.wasDark && !dark) sec.refresh.refreshAt = (long) sec.frame + 6;
 		sec.refresh.wasDark = dark;
 		if (sec.refresh.refreshAt >= 0 && (long) sec.frame >= sec.refresh.refreshAt) {
@@ -336,6 +356,8 @@ static void map_refresh_step(void) {
 		 * the new one starts as soon as it has stopped */
 		bool roomChanged = rk && rk != sec.refresh.lastRoomKey && sec.refresh.seenRoomFor >= 2;
 		if (roomChanged && mapcap_busy(sec.mc)) mapcap_cancel(sec.mc);
+		if (mapcap_busy(sec.mc)) ++sec.captureFrames;
+		else if (sec.captureFrames) sec.lastCaptureFrames = sec.captureFrames, sec.captureFrames = 0;
 		/* Back off while captures keep failing (e.g. the game says "playing"
 		 * but the map can't open: intro cutscenes, briefings). Each failed
 		 * attempt emulates a few seconds in the background, which starves
@@ -359,19 +381,29 @@ static void map_refresh_step(void) {
 		const MapProfile* ip = mapcap_profile(sec.mc);
 		int every = ip && ip->interval > 0 && ip->interval < sec.cfg->mapInterval ? ip->interval : sec.cfg->mapInterval;
 		int interval = cheapFail ? every : every << S_MIN(fails, 3);
+		/* capture_throttle: further apart while the frames run late (squared: 87% speed, 1.3 times); not after
+		 * failures, whose backoff above already spaces them out */
+		if (sec.cfg->captureThrottle > 0 && !fails) {
+			double late = S_MAX(sec.lateness, 1.0); /* (never set, by a frontend that doesn't time its frames: on time) */
+			interval = (int) (interval * S_MIN(late * late, (double) sec.cfg->captureThrottle));
+		}
+		/* capture_duty: the next periodic capture waits N times as long as the last one took, so one runs at most 1/N
+		 * of the time (a room change still asks for one at once) */
+		if (sec.cfg->captureDuty > 0 && !fails) interval = S_MAX(interval, sec.lastCaptureFrames * sec.cfg->captureDuty);
 		/* after failures, a room change still triggers a try, but no more
 		 * often than the normal interval */
 		bool due = sec.refresh.sinceMapRequest >= interval || sec.pressCap ||
 		           ((sec.refresh.forceMap || roomChanged) && (!fails || sec.refresh.sinceMapRequest >= every));
 		if (due && !mapcap_busy(sec.mc) && mapcap_live_ok(sec.mc, sec.emu) && !(sec.viewWait && sec.tgState == TG_FADE_OUT)) { /* (not while the old view fades out: its picture is still the one up) */
 			/* a new subject (a room, a loaded state) shows the game's own view again */
-			if (roomChanged || sec.refresh.forceMap) sec.viewAlt = false;
+			if ((roomChanged || sec.refresh.forceMap) && !(ip && ip->keepView && !sec.cfg->autoRotate)) sec.viewAlt = false;
 			mapcap_set_alt(sec.viewAlt && sec.cfg->toggle);
 			if (mapcap_request(sec.mc, sec.emu)) {
 				sec.refresh.sinceMapRequest = 0;
 				sec.refresh.lastRoomKey = rk;
 				sec.capSubject = roomChanged || sec.refresh.forceMap; /* (not a refresh of the same subject) */
 				sec.refresh.forceMap = false;
+				if (loadStale) loadStaleAsked = true;
 				if (sec.pressCap) sec.pressCap = false, sec.tgCapWant = sec.capDone + 1;
 			}
 		}
@@ -387,34 +419,56 @@ static void map_refresh_step(void) {
 			sec.fadeUpload = false;
 			upload_map_frame(idx);
 		}
+		if (fresh) loadStale = false;
+		else if (loadStale && !mapcap_busy(sec.mc) && (loadStaleAsked || !mapcap_live_ok(sec.mc, sec.emu))) {
+			/* (GEN-7: a loaded state with no picture of its own, and none to be
+			 * had here: not the picture from before the load) */
+			loadStale = false;
+			if (sec.mapShownIdx >= 0) {
+				sec.mapShownIdx = -1;
+				sec.mapInactive = false;
+				/* (always logged, as the menu probes' drop is) */
+				fprintf(stderr, "frame %llu: second screen back to the logo (the state loaded was saved on the logo, and none was captured here)\n",
+				        (unsigned long long) sec.frame);
+			}
+		}
 		/* a profile's own live picture (Mega Man Battle Network's maps on
 		 * the net), drawn every frame over whatever was captured; when it
 		 * stops, the captured picture again */
-		const MapProfile* lvp = mapcap_profile(sec.mc);
-		const uint32_t* lv = lvp && lvp->liveView && sec.romPath ? lvp->liveView(sec.emu, sec.romPath) : NULL;
-		if (lv) {
+		live_view_step(mapcap_profile(sec.mc));
+	}
+}
+
+/* A profile's own live picture (liveView), every frame: from the map refresh above, or (a logo-only game's, under its
+ * HUD: Godzilla: Domination!'s arena, GZD-7) from second_step */
+static void live_view_step(const MapProfile* lvp) {
+	const uint32_t* lv = lvp && lvp->liveView && sec.romPath ? lvp->liveView(sec.emu, sec.romPath) : NULL;
+	sec.livePx = lv;
+	if (lv) {
+		if (!sec.logoOnly) {
 			sec.hooks.present(lv);
 			if (sec.mapShownIdx < 0) sec.mapShownIdx = 0;
-			if (!sec.liveOn && sec.debug) fprintf(stderr, "frame %llu: live view on\n", (unsigned long long) sec.frame);
-			sec.liveOn = true;
-		} else if (sec.liveOn) {
-			sec.liveOn = false;
-			if (sec.debug) fprintf(stderr, "frame %llu: live view off\n", (unsigned long long) sec.frame);
-			if (sec.mapRes.ok && map_px(sec.mapShownIdx)) {
-				sec.overDirty = true;
-				upload_map_frame(sec.mapShownIdx);
-			} else {
-				sec.mapShownIdx = -1;
-			}
+		}
+		if (!sec.liveOn && sec.debug) fprintf(stderr, "frame %llu: live view on\n", (unsigned long long) sec.frame);
+		sec.liveOn = true;
+	} else if (sec.liveOn) {
+		sec.liveOn = false;
+		if (sec.debug) fprintf(stderr, "frame %llu: live view off\n", (unsigned long long) sec.frame);
+		if (sec.logoOnly) return; /* (its picture was only ever under the HUD) */
+		if (sec.mapRes.ok && map_px(sec.mapShownIdx)) {
+			sec.overDirty = true;
+			upload_map_frame(sec.mapShownIdx);
+		} else {
+			sec.mapShownIdx = -1;
 		}
 	}
 }
 
 /* how many of the probes (up to 8) the frame matches, each colour within tol */
-int probes_hit(const uint32_t* fb, const Probe* p, int tol) {
+int probes_hit(Emu* e, const Probe* p, int tol) {
 	int n = 0;
 	for (int i = 0; i < 8 && (p[i].x || p[i].y || p[i].rgb); ++i) {
-		uint32_t c = fb[p[i].y * GBA_W + p[i].x];
+		uint32_t c = emu_pixel(e, p[i].x, p[i].y);
 		int dr = (int) (c & 0xFF) - (int) ((p[i].rgb >> 16) & 0xFF);
 		int dg = (int) ((c >> 8) & 0xFF) - (int) ((p[i].rgb >> 8) & 0xFF);
 		int db = (int) ((c >> 16) & 0xFF) - (int) (p[i].rgb & 0xFF);
@@ -430,37 +484,39 @@ void snapshot_hiding_sprites_poke(const SpriteRule* hide, int n, const SpriteRul
 void snapshot_hiding_sprites(const SpriteRule* hide, int n, const SpriteRule* kept, int nKept, uint32_t* out) {
 	snapshot_hiding_sprites_poke(hide, n, kept, nKept, out, 0, 0);
 }
+static void* snapState; /* (snapshot_hiding_sprites_poke's; second_close frees it) */
+static size_t snapStateN;
 /* The same with a halfword written into the game's memory first (pokeAt 0:
  * none), for that one frame */
 void snapshot_hiding_sprites_poke(const SpriteRule* hide, int n, const SpriteRule* kept, int nKept, uint32_t* out, uint32_t pokeAt, uint16_t pokeV) {
-	static void* st;
-	static size_t stSize;
 	static uint32_t raw[GBA_W * GBA_H];
 	size_t sz = emu_state_size(sec.emu);
-	if (sz > stSize) {
-		free(st);
-		st = malloc(sz);
-		stSize = st ? sz : 0;
+	if (sz > snapStateN) {
+		free(snapState);
+		snapState = malloc(sz);
+		snapStateN = snapState ? sz : 0;
 	}
-	if (!st || !emu_state_save(sec.emu, st)) {
-		memcpy(out, sec.emu->fb, sizeof(raw));
+	if (!snapState || !emu_state_save(sec.emu, snapState)) {
+		emu_fb_copy(sec.emu, out);
 		return;
 	}
-	memcpy(raw, sec.emu->fb, sizeof(raw));
+	emu_fb_copy(sec.emu, raw);
 	SpriteRule all[12];
 	int na = 0;
 	for (int i = 0; i < nKept && na < 12; ++i) all[na++] = kept[i];
 	for (int i = 0; i < n && na < 12; ++i) all[na++] = hide[i];
 	emu_hide_sprites(sec.emu, all, na);
-	emu_state_load(sec.emu, st);
+	emu_state_load(sec.emu, snapState);
 	if (pokeAt) emu_write16(sec.emu, pokeAt, pokeV);
-	emu_frame(sec.emu, 0);
-	memcpy(out, sec.emu->fb, sizeof(raw));
+	/* (a core whose picture is a frame late (armGBA on the 3DS) runs another
+	 * for the first one's picture: the state is put back after either way) */
+	for (int i = 0, n = 1 + emu_frame_lag(sec.emu); i < n; ++i) emu_frame(sec.emu, 0);
+	emu_fb_copy(sec.emu, out);
 	emu_hide_sprites(sec.emu, nKept ? kept : NULL, nKept);
-	emu_state_load(sec.emu, st);
+	emu_state_load(sec.emu, snapState);
 	int16_t drop[2048];
 	while (emu_audio_read(sec.emu, drop, 1024) > 0) {}
-	memcpy(sec.emu->fb, raw, sizeof(raw));
+	emu_fb_set(sec.emu, raw);
 }
 
 /* The second screen kept with save states (inside the state file: emu.c
@@ -488,7 +544,17 @@ static void blob_u32(Blob* b, uint32_t v) { blob_add(b, &v, 4); }
 static void blob_section(Blob* b, const char* tag, const void* d, size_t n) {
 	blob_add(b, tag, 4), blob_u32(b, (uint32_t) n), blob_add(b, d, n);
 }
+/* a loaded state's block, until second_frame_start puts it back (second_state_loaded) */
+static uint8_t* restoreBlock;
+static size_t restoreN;
+static bool restorePending;
 void* second_state_save(size_t* n) {
+	if (restorePending) { /* (not put back yet: the loaded moment's block, as it is) */
+		void* p = restoreBlock ? malloc(restoreN) : NULL;
+		if (p) memcpy(p, restoreBlock, restoreN);
+		*n = p ? restoreN : 0;
+		return p;
+	}
 	Blob b = { 0 };
 	blob_add(&b, "GDS2", 4), blob_u32(&b, 1), blob_add(&b, sec.subCode, 4);
 	if (sec.mapShownIdx >= 0 && !sec.snapProf && sec.mapRes.ok && sec.mapRes.frames[0] && sec.mapRes.nFrames > 0 && sec.mapRes.w > 0 && sec.mapRes.h > 0) {
@@ -528,6 +594,13 @@ void* second_state_save(size_t* n) {
 	return b.p;
 }
 
+/* the header, then MAP or SNAP (never together: the larger), TITL (32 rows at
+ * most), HELD, HNUM and CARD at their largest (crops are inside the GBA frame) */
+size_t second_state_max_size(void) {
+	size_t pic = (size_t) GBA_W * GBA_H * 4, map = 8 + 16 + pic * MAP_MAX_FRAMES, snap = 8 + sizeof(sec.snapShown);
+	return 12 + (map > snap ? map : snap) + (8 + 4 + (size_t) GBA_W * 32 * 4) + (8 + 4 + pic) + (8 + 8 + pic) + (8 + 4 + sizeof(hud.cardBest));
+}
+
 static const uint8_t* blob_find(const uint8_t* b, size_t n, const char* tag, uint32_t* size) {
 	for (size_t at = 12; at + 8 <= n;) {
 		uint32_t sz;
@@ -539,6 +612,9 @@ static const uint8_t* blob_find(const uint8_t* b, size_t n, const char* tag, uin
 	return NULL;
 }
 static uint32_t rd32(const uint8_t* p) { uint32_t v; memcpy(&v, p, 4); return v; }
+static bool second_state_matches(const uint8_t* b, size_t n, const char* code) {
+	return b && n >= 12 && !memcmp(b, "GDS2", 4) && rd32(b + 4) == 1 && !memcmp(b + 8, code, 4);
+}
 /* a loaded state's frames are pages when this game's profile says its
  * frames are (a state keeps the frames and their pace, not what they are) */
 static bool state_pages(int nFrames) {
@@ -547,17 +623,20 @@ static bool state_pages(int nFrames) {
 }
 
 void second_state_load(const uint8_t* b, size_t n) {
-	bool ours = b && n >= 12 && !memcmp(b, "GDS2", 4) && rd32(b + 4) == 1 && !memcmp(b + 8, sec.subCode, 4);
+	bool ours = second_state_matches(b, n, sec.subCode);
 	/* what was kept from before the load is another moment's: the title
 	 * card and the level name go (back from the state, if it has them) */
 	if (hud.hudProf && hud.hudProf->hud.card.tile) hud.hudBackValid = false, hud.cardScore = -1, hud.sideScore = -1;
 	hud.mapTitleN = 0, hud.hudLogoBelowDone = false;
+	++hud.mapTitleGen;
 	hud.heldN = 0, hud.heldNumW = 0, hud.heldArmed = true;
 	sec.logoForced = false, sec.logoHolding = 0;
 	if (!ours) {
 		if (b && sec.debug) fprintf(stderr, "load state: its second screen is for another game or version: not used\n");
+		loadStale = false; /* (as before: GEN-7) */
 		return;
 	}
+	bool pic = false; /* (a picture of its own put up: load_stale_set) */
 	uint32_t sz;
 	const uint8_t* d;
 	if ((d = blob_find(b, n, "MAP ", &sz)) && sz >= 16) {
@@ -568,6 +647,7 @@ void second_state_load(const uint8_t* b, size_t n) {
 			for (int i = 0; i < nf; ++i) memcpy(sec.mapRes.frames[i], d + 16 + px * i, px);
 			sec.mapRes.nFrames = nf, sec.mapRes.frameStep = step, sec.mapRes.pages = state_pages(nf), sec.mapRes.ok = true, sec.mapRes.pixels = sec.mapRes.frames[0];
 			map_show_new(false);
+			pic = true;
 		} else if (!sec.mapRes.frames[0] && w > 0 && h > 0 && nf >= 1 && nf <= MAP_MAX_FRAMES && sz == 16 + px * nf) {
 			/* (no capture yet this session: the frames made here, as mapcap_poll does) */
 			for (int i = 0; i < MAP_MAX_FRAMES; ++i) sec.mapRes.frames[i] = malloc(px);
@@ -577,6 +657,7 @@ void second_state_load(const uint8_t* b, size_t n) {
 				for (int i = 0; i < nf; ++i) memcpy(sec.mapRes.frames[i], d + 16 + px * i, px);
 				sec.mapRes.w = w, sec.mapRes.h = h, sec.mapRes.nFrames = nf, sec.mapRes.frameStep = step, sec.mapRes.pages = state_pages(nf), sec.mapRes.ok = true, sec.mapRes.pixels = sec.mapRes.frames[0];
 				map_show_new(false);
+				pic = true;
 			}
 		}
 	}
@@ -584,10 +665,12 @@ void second_state_load(const uint8_t* b, size_t n) {
 		memcpy(sec.snapShown, d, sz);
 		sec.hooks.presentGba(sec.snapShown);
 		sec.mapShownIdx = 0;
+		pic = true;
 	}
+	load_stale_set(pic);
 	if ((d = blob_find(b, n, "TITL", &sz)) && sz >= 4) {
 		int rows = (int) rd32(d);
-		if (rows > 0 && rows <= 32 && sz == 4 + (size_t) GBA_W * rows * 4) memcpy(hud.mapTitle, d + 4, sz - 4), hud.mapTitleN = rows;
+		if (rows > 0 && rows <= 32 && sz == 4 + (size_t) GBA_W * rows * 4) memcpy(hud.mapTitle, d + 4, sz - 4), hud.mapTitleN = rows, ++hud.mapTitleGen;
 	}
 	if (hud.hudProf && hud.hudProf->hud.held.y1 && (d = blob_find(b, n, "HELD", &sz)) && sz >= 4) {
 		int rows = (int) rd32(d);
@@ -610,15 +693,15 @@ void second_state_load(const uint8_t* b, size_t n) {
 static void update_snapshot(void) {
 	const typeof(sec.snapProf->snap)* sn = &sec.snapProf->snap;
 	int tol = sn->tol ? sn->tol : 12;
-	if (probes_hit(sec.emu->fb, sn->show, tol) >= sn->showMin) {
+	if (probes_hit(sec.emu, sn->show, tol) >= sn->showMin) {
 		sec.snapRevert = 0;
 		if (++sec.snapShow >= S_MAX(1, sn->stable)) {
-			const uint32_t* px = sec.emu->fb;
+			const uint32_t* px = emu_fb(sec.emu);
 			if (sn->hide[0].x1) {
 				/* only when the picture changes (the sheets are still) */
 				static uint32_t last[GBA_W * GBA_H], clean[GBA_W * GBA_H];
-				if (sec.mapShownIdx < 0 || memcmp(last, sec.emu->fb, sizeof(last))) {
-					memcpy(last, sec.emu->fb, sizeof(last));
+				if (sec.mapShownIdx < 0 || !emu_fb_same(sec.emu, last)) {
+					emu_fb_copy(sec.emu, last);
 					int n = 0;
 					while (n < 4 && sn->hide[n].x1) ++n;
 					snapshot_hiding_sprites(sn->hide, n, NULL, 0, clean);
@@ -640,7 +723,7 @@ static void update_snapshot(void) {
 	if (sec.mapShownIdx < 0) return;
 	bool menu = false;
 	for (int k = 0; k < 2; ++k) {
-		if (sn->revertMin[k] && probes_hit(sec.emu->fb, sn->revert[k], tol) >= sn->revertMin[k]) menu = true;
+		if (sn->revertMin[k] && probes_hit(sec.emu, sn->revert[k], tol) >= sn->revertMin[k]) menu = true;
 	}
 	if (!menu) {
 		sec.snapRevert = 0;
@@ -699,12 +782,15 @@ static void second_map_setup(const char* code, bool logoOnly) {
  * pinning). screens: how many there are (the tall view and climbs need two).
  * With the second screen off (cfg->map) only the reset. (Was inline in game.c's
  * ss_setup.) */
-void second_open(const char* rom, const char* code, int screens) {
+static void second_open_profile(const char* rom, const char* code, int screens, bool switching) {
 	if (code != sec.subCode) snprintf(sec.subCode, sizeof(sec.subCode), "%.4s", code); /* (the app's callers set it already) */
 	trace_open(screens);
 	second_reset();
+	second_cpu_speed_apply(); /* (whatever the second screen does) */
 	sec.logoOnly = false;
+	liveOnlyProf = NULL;
 	tallProf = NULL;
+	hud.combatProf = NULL; /* (not the last game's, for a game started with the live map off) */
 	tallOn = false;
 	tallLive = false;
 	sec.climbProf = NULL;
@@ -712,12 +798,13 @@ void second_open(const char* rom, const char* code, int screens) {
 	climb_close();
 	climbMissing = climbBetween = 0, climbBlackTop = false;
 	/* (what the game before left: a toggle turn under way or its other view, the logo held by logoIf, a
-	 * profile's live view, a loaded state's block not yet put back; the first state, if any, comes after) */
+	 * profile's live view) */
 	sec.tgState = TG_IDLE, sec.fadeLevel = 256, sec.tgFrames = 0, sec.fadeUpload = false;
 	sec.viewAlt = sec.viewWait = sec.pressCap = false, sec.tgCapWant = 0, sec.pageOffset = 0;
 	sec.logoForced = false, sec.logoHolding = 0;
-	sec.liveOn = false, sec.capSubject = false;
-	second_restore_drop();
+	sec.liveOn = false, sec.livePx = NULL, sec.capSubject = false;
+	/* A quick-load can be queued just before the core detects the new subgame. */
+	if (!switching || !restorePending || !second_state_matches(restoreBlock, restoreN, sec.subCode)) second_restore_drop();
 	if (!sec.cfg->map) return;
 	sec.mc = mapcap_create(rom, code, true);
 	const MapProfile* lp = profile_find(code);
@@ -725,15 +812,53 @@ void second_open(const char* rom, const char* code, int screens) {
 	sec.logoOnly = lp && lp->logoOnly;
 	sec.snapProf = sec.logoOnly && lp->snap.showMin ? lp : NULL;
 	tallProf = sec.logoOnly && lp->tall.on[0].addr && sec.cfg->tallLive ? lp : NULL;
+	liveOnlyProf = sec.logoOnly && lp->liveView ? lp : NULL;
+#ifdef __3DS__
+	/* (never on the 3DS, whatever pinball_live says: up to three copies of
+	 * the game a frame are far beyond a New 3DS; PP-9) */
+	tallProf = NULL;
+#endif
 	if (tallProf && screens > 1) twin_open(rom, tallProf);
 	else twin_close();
+#ifndef __3DS__ /* (another copy of the game, as the tall view's: not on a New 3DS) */
 	sec.climbProf = sec.logoOnly && lp->climb.on[0].addr && sec.cfg->tallLive && screens > 1 && climb_open(rom, lp, sec.emu, !getenv("GBADS_CLIMB_INSTEP")) ? lp : NULL;
+#endif
 	sec.overOn = false;
 	hud_setup(lp, screens); /* (hud.c) */
 	sec.snapShow = sec.snapRevert = 0;
 	if (sec.mc) mapcap_set_still(sec.mc, !map_anim());
 	if (sec.logoOnly) fprintf(stderr, "logo only: %s\n", lp->title);
 	second_map_setup(code, sec.logoOnly);
+}
+
+/* The game's CPU at the speed its profile asks for (cpuSpeed) while the cpu_boost setting is on,
+ * else a GBA's own (GTA-8). At the game's start and when the setting changes. */
+void second_cpu_speed_apply(void) {
+	const MapProfile* sp = profile_find(sec.subCode);
+	emu_set_cpu_speed(sec.emu, sp && sec.cfg->cpuBoost ? sp->cpuSpeed : 0);
+}
+
+void second_open(const char* rom, const char* code, int screens) {
+	second_open_profile(rom, code, screens, false);
+}
+
+void second_switch(const char* rom, const char* code, int screens) {
+	second_drop();
+	second_open_profile(rom, code, screens, true);
+}
+
+/* Nothing but the game's logo can ever be on its second screen (code: the
+ * profile in use): no map capture (no profile, or a logo-only one), no screen
+ * copy, HUD split, tall view, climb or WarioWare dial, or the second screen
+ * switched off. From the profile alone, before second_open, so the app can cut
+ * the display for it first (HW-14: a small display gives such a game all of it). */
+bool second_logo_only_game(const char* code) {
+	if (!sec.cfg->map) return true;
+	const MapProfile* lp = profile_find(code);
+	if (!lp) return true;
+	if (!lp->logoOnly) return false;
+	bool live = (lp->tall.on[0].addr || lp->climb.on[0].addr) && sec.cfg->tallLive;
+	return !live && !lp->snap.showMin && !lp->hud.on[0].addr && !lp->gyroDial;
 }
 
 /* the capture's pictures freed (second_drop, second_close) */
@@ -765,6 +890,7 @@ void second_run_frame(uint32_t keys) {
 void second_jump(void) {
 	trace("jump");
 	twinSeq += 2;
+	twins_jump();
 	climb_reset();
 }
 
@@ -772,9 +898,6 @@ void second_jump(void) {
  * block (block, n bytes, malloc'd, taken over; NULL: none) is put back by the
  * next second_frame_start, and the HUD's pictures from before are dropped.
  * (Was in game.c's state_load and screen_restore_apply.) */
-static uint8_t* restoreBlock;
-static size_t restoreN;
-static bool restorePending;
 static void second_restore_drop(void) {
 	free(restoreBlock);
 	restoreBlock = NULL, restoreN = 0, restorePending = false;
@@ -819,8 +942,9 @@ int second_shown(bool* dim) {
 	bool logoBack = hud.combatProf && hud.combatProf->hud.logoUnder && sec.mapShownIdx < 0 && (hud.combatInGame || hud.combatProf->hud.logoAlways);
 	if (hud.overAlone && sec.mapShownIdx >= 0) logoBack = false; /* (the phase banner, on the other armies' turn too) */
 	if (((hud.combatOn && !(hud.overAlone && sec.mapShownIdx >= 0)) || logoBack) && hud.hooks.hasCombat && hud.hooks.hasCombat()) return SHOWN_COMBAT;
-	if (hud.hudShown && !sec.logoForced) return SHOWN_HUD;
-	if (sec.mapShownIdx >= 0 && !sec.logoForced) return SHOWN_MAP;
+	if ((hud.hudShown || hud.kbgT > 0) && !sec.logoForced) return SHOWN_HUD; /* (hud.bgLive: its fade out too) */
+	/* (hud.mapWithHud: the map only under the HUD, the logo without it) */
+	if (sec.mapShownIdx >= 0 && !sec.logoForced && !(hud.hudProf && hud.hudProf->hud.mapWithHud)) return SHOWN_MAP;
 	return SHOWN_LOGO;
 }
 
@@ -829,6 +953,8 @@ int second_shown(bool* dim) {
 void second_restarted(void) {
 	trace("restarted"); /* (the host reset the game, emu_reset: a replay resets it here) */
 	sec.mapShownIdx = -1; /* back to the logo until the next map */
+	loadStale = false;
+	tall_reset(hud.hudPx);
 }
 
 /* The logo changed (it finished extracting, or the player's own or a scraped
@@ -837,8 +963,10 @@ void second_restarted(void) {
  * logo_refresh, after the app's own logo textures.) */
 void second_logo_changed(void) {
 	trace("logo_changed");
-	hud.hudLogoBelowDone = hud.hudLogoDone = false; /* the HUD's pictures with it */
+	++sec.logoGen;
+	hud.hudLogoBelowDone = hud.hudLogoDone = hud.kbgLogoDone = false; /* the HUD's pictures with it */
 	hud.cardLogoMade = false;
+	hud_logo_pictures();
 	if (hud.combatMade) {
 		/* and the fight picture (and the map picture's logo behind) */
 		make_combat_canvas();
@@ -858,23 +986,36 @@ void second_drop(void) {
 	sec.hideWhenProf = NULL;
 	mapcap_destroy(sec.mc);
 	sec.mc = NULL;
+	profile_live_end();
 	map_frames_free();
 }
 
 /* The game's second screen taken down as the game ends: its capture, the
- * Pinball copies and the climb copy (their own cores and threads), the
- * pictures and the still. Call it before the game's emulator is closed: the
- * copies are taken from it. (Was inline in game.c's end of a game.) */
+ * Pinball copies, the climb copy and the profiles' own workers (their own
+ * cores and threads), the pictures and the still, and any loaded block
+ * still kept for the next frame. Call it before the game's
+ * emulator is closed: the copies are taken from it. (Was inline in game.c's
+ * end of a game.) */
 void second_close(void) {
 	trace("close");
 	mapcap_destroy(sec.mc);
 	sec.mc = NULL;
+	profile_live_end();
 	twin_close();
 	climb_close();
 	map_frames_free();
 	free(sec.stillPx);
 	sec.stillPx = NULL;
 	sec.stillValid = false;
+	profiles_shutdown();
+	second_restore_drop();
+	loadStale = false;
+	free(fadeBuf);
+	fadeBuf = NULL, fadeN = 0;
+	free(snapState);
+	snapState = NULL, snapStateN = 0;
+	hud_close();
+	trace_free_pictures();
 }
 
 /* The game's logo at its own size (GEN-1) onto a cw x ch canvas: k canvas
@@ -885,6 +1026,38 @@ void second_close(void) {
  * for that is shrunk to fit. False if there's no logo. (Was game.c's; the
  * picture comes from the app: sec.hooks.logoLoad.) */
 bool logo_draw(uint32_t* px, int cw, int ch, int k, int top, int alpha) {
+	return logo_draw_scaled(px, cw, ch, k, top, alpha, 1, 1);
+}
+
+/* px (w x h, pitch bytes a row) as an ow x oh picture into out, each pixel the
+ * average of the area it covers (partial source pixels by their share,
+ * weighted by alpha so the edges don't darken) */
+static void area_scaled(const uint8_t* px, int w, int h, int pitch, uint8_t* out, int ow, int oh) {
+	for (int y = 0; y < oh; ++y) {
+		int64_t ya = (int64_t) y * h, yb = ya + h;
+		uint8_t* o = out + (size_t) y * ow * 4;
+		for (int x = 0; x < ow; ++x) {
+			int64_t xa = (int64_t) x * w, xb = xa + w;
+			int64_t r = 0, g = 0, b = 0, a = 0;
+			for (int sy = (int) (ya / oh); sy < h && (int64_t) sy * oh < yb; ++sy) {
+				int64_t wy = S_MIN(yb, (int64_t) (sy + 1) * oh) - S_MAX(ya, (int64_t) sy * oh);
+				const uint8_t* p = px + (size_t) sy * pitch;
+				for (int sx = (int) (xa / ow); sx < w && (int64_t) sx * ow < xb; ++sx) {
+					int64_t wt = wy * (S_MIN(xb, (int64_t) (sx + 1) * ow) - S_MAX(xa, (int64_t) sx * ow)) * p[sx * 4 + 3];
+					r += wt * p[sx * 4], g += wt * p[sx * 4 + 1], b += wt * p[sx * 4 + 2], a += wt;
+				}
+			}
+			uint8_t* q = o + x * 4;
+			q[0] = a ? (uint8_t) ((r + a / 2) / a) : 0, q[1] = a ? (uint8_t) ((g + a / 2) / a) : 0, q[2] = a ? (uint8_t) ((b + a / 2) / a) : 0;
+			int64_t area = (int64_t) w * h;
+			q[3] = (uint8_t) ((a + area / 2) / area);
+		}
+	}
+}
+
+/* logo_draw at num/den of the logo's size (hud.logoScale), area-averaged so
+ * no line comes out wider than its neighbours */
+bool logo_draw_scaled(uint32_t* px, int cw, int ch, int k, int top, int alpha, int num, int den) {
 	int sub = 1;
 	LogoPic lg;
 	if (!sec.hooks.logoLoad(&lg, &sub)) return false;
@@ -900,7 +1073,11 @@ bool logo_draw(uint32_t* px, int cw, int ch, int k, int top, int alpha) {
 	int lw = lg.w, lh = lg.h, lpitch = lg.pitch;
 	uint8_t* sm = NULL;
 	int w = S_MAX(1, lw * k / sub), h = S_MAX(1, lh * k / sub);
-	if (sub > k) {
+	if (num != den) {
+		w = S_MAX(1, lw * k * num / (sub * den)), h = S_MAX(1, lh * k * num / (sub * den));
+		sm = malloc((size_t) w * h * 4);
+		if (sm) area_scaled(lpx, lw, lh, lpitch, sm, w, h), lpx = sm, lw = w, lh = h, lpitch = w * 4;
+	} else if (sub > k) {
 		/* a scraped logo at full resolution, onto a canvas with fewer
 		 * pixels per GBA pixel: averaged down to them (GEN-11) */
 		sm = malloc((size_t) w * h * 4);
@@ -912,13 +1089,21 @@ bool logo_draw(uint32_t* px, int cw, int ch, int k, int top, int alpha) {
 	}
 	/* centred on the canvas, or with a HUD above it in the room below */
 	int x0 = (cw - w) / 2, y0 = top ? top + (room - h) / 2 : (ch - h) / 2;
+	/* (each column's source worked out once (a division a pixel was most of the 11 ms of a 372x142 logo on the 3DS),
+	 * and a wholly opaque pixel stored as the blend comes to, not worked out) */
+	int* col = malloc(sizeof(int) * (size_t) w);
+	for (int x = 0; col && x < w; ++x) col[x] = x * lw / w;
 	for (int y = 0; y < h; ++y) {
 		const uint8_t* row = lpx + (size_t) (y * lh / h) * lpitch;
 		for (int x = 0; x < w; ++x) {
-			const uint8_t* p = row + (size_t) (x * lw / w) * 4; /* RGBA32: bytes R, G, B, A */
+			const uint8_t* p = row + (size_t) (col ? col[x] : x * lw / w) * 4; /* RGBA32: bytes R, G, B, A */
 			int a = p[3] * alpha / 255;
 			if (!a) continue;
 			uint32_t* o = &px[(y0 + y) * cw + x0 + x];
+			if (a == 255) {
+				*o = 0xFF000000 | p[0] | (uint32_t) p[1] << 8 | (uint32_t) p[2] << 16;
+				continue;
+			}
 			uint32_t out = 0xFF000000;
 			for (int c = 0; c < 3; ++c) {
 				int bg = (*o >> (c * 8)) & 0xFF;
@@ -927,6 +1112,7 @@ bool logo_draw(uint32_t* px, int cw, int ch, int k, int top, int alpha) {
 			*o = out;
 		}
 	}
+	free(col);
 	free(sm);
 	sec.hooks.logoFree(&lg);
 	return true;
@@ -959,11 +1145,11 @@ static void update_climb(void) {
 		memcpy(tallTop, top, sizeof(tallTop));
 		climbMissing = climbBetween = 0;
 		climbBlackTop = false;
-	} else if (on && (++climbMissing <= 4 || (climbMissing <= 90 && (screen_under(sec.emu->fb, 100) || climb_waiting())))) {
+	} else if (on && (++climbMissing <= 4 || (climbMissing <= 90 && (screen_under(emu_fb(sec.emu), 100) || climb_waiting())))) {
 		/* (a level starting or a state loaded: the copy has none for a frame or two, longer while the camera
 		 * settles in a room's fade-in; black meanwhile, the view kept) */
 		if (!tallLive || climbBlackTop) memset(tallTop, 0, sizeof(tallTop));
-	} else if (!on && tallLive && ++climbBetween <= 120 && screen_under(sec.emu->fb, 6)) {
+	} else if (!on && tallLive && ++climbBetween <= 120 && screen_under(emu_fb(sec.emu), 6)) {
 		/* (the game is black between two rooms: the view stays, not the layout flipping to the logo and back) */
 		memset(tallTop, 0, sizeof(tallTop));
 		climbBlackTop = true;
@@ -973,7 +1159,7 @@ static void update_climb(void) {
 		climbBlackTop = false;
 		return;
 	}
-	memcpy(tallBot, sec.emu->fb, sizeof(tallBot));
+	emu_fb_copy(sec.emu, tallBot);
 	uint32_t* second = sec.cfg->swap ? tallTop : tallBot;
 	sec.hooks.presentGba(second);
 	if (!tallLive) fprintf(stderr, "frame %llu: level over both screens\n", (unsigned long long) sec.frame);
@@ -988,6 +1174,7 @@ static void update_climb(void) {
 void second_step(int screens) {
 	trace("step %d %llu", screens, (unsigned long long) sec.frame);
 	map_refresh_step();
+	if (liveOnlyProf) live_view_step(liveOnlyProf);
 
 	if (sec.snapProf) update_snapshot();
 	if (tallProf) {
@@ -1000,6 +1187,12 @@ void second_step(int screens) {
 	trace_step_end();
 }
 
+/* a frame run with emu_frame alone: what second_step draws onto the game's
+ * picture (second.h) */
+void second_game_pieces(void) {
+	hud_game_pieces();
+}
+
 /* The game's logo as a GBA screen would show it, with nothing live to show:
  * centred on dark grey (black with logo_background, issue #113:
  * second_idle_back), at half strength (LOGO_IDLE). A Game Boy / Game Boy
@@ -1007,9 +1200,11 @@ void second_step(int screens) {
  * logo at full resolution (GEN-11): the same picture at sub pixels per GBA
  * pixel (GBA_W * sub x GBA_H * sub), to be scaled smoothly to the GBA
  * picture's place. A user's own logo bigger than that: no picture (the app
- * shows it as a high-resolution image). *px is malloc'd, the caller's to
+ * shows it as a high-resolution image). A game whose logo is smaller under its
+ * HUD (hud.logoScale): the logo at that size here too, and an extracted one's
+ * picture at 2x, as the HUD's (IDLE_PIC_2X). *px is malloc'd, the caller's to
  * free. IDLE_NONE: no logo (*sub as it was); IDLE_NOPIC: a logo, *sub set, no
- * picture; IDLE_PIC: the picture. (Was the pixel part of game.c's
+ * picture; IDLE_PIC (IDLE_PIC_2X): the picture. (Was the pixel part of game.c's
  * make_logo_canvas.) */
 uint32_t second_idle_back(void) {
 	return sec.cfg && sec.cfg->logoBlack ? SCREEN_LIVE : SCREEN_GREY;
@@ -1032,13 +1227,18 @@ int second_idle_picture(uint32_t** px, int* w, int* h, int* sub) {
 	bool big = lg.w > GBA_W * s || lg.h > GBA_H * s;
 	sec.hooks.logoFree(&lg);
 	if (big) return IDLE_NOPIC;
+	/* (hud.logoScale: the logo keeps its size as a level starts; at 2x a logo pixel of 1.5 is whole pixels) */
+	const MapProfile* lp = profile_find(sec.emu->gameCode);
+	const typeof(lp->hud.logoScale)* sc = lp && lp->hud.logoBelow && lp->hud.logoScale.den && !lp->hud.logoScaleHud ? &lp->hud.logoScale : NULL;
+	bool twice = sc && s == 1;
+	if (twice) s = *sub = HUD_CW / GBA_W;
 	int cw = GBA_W * s, ch = GBA_H * s;
 	uint32_t* pic = malloc((size_t) cw * ch * 4);
 	if (!pic) return IDLE_NOPIC;
 	for (int i = 0; i < cw * ch; ++i) pic[i] = second_idle_back();
-	logo_draw(pic, cw, ch, s, 0, LOGO_IDLE);
+	logo_draw_scaled(pic, cw, ch, s, 0, LOGO_IDLE, sc ? sc->num : 1, sc ? sc->den : 1);
 	*px = pic, *w = cw, *h = ch;
-	return IDLE_PIC;
+	return twice ? IDLE_PIC_2X : IDLE_PIC;
 }
 
 /* ---- A game's start, as the app's game_run_inner does it (and a core's
@@ -1136,6 +1336,11 @@ static void trace_present_combat(const uint32_t* px) {
 	trace_keep(&traceCombat, &traceCombatW, &traceCombatH, px, sec.mapW, sec.mapH);
 	if (traceRealHud.presentCombat) traceRealHud.presentCombat(px);
 }
+static void trace_free_pictures(void) {
+	free(traceMap), free(traceCombat);
+	traceMap = traceCombat = NULL;
+	traceMapW = traceMapH = traceCombatW = traceCombatH = 0;
+}
 
 /* a module call made outside second.c (toggle.c's toggle_press), for the trace */
 void second_trace_call(const char* what) {
@@ -1166,8 +1371,15 @@ static void trace_open(int screens) {
 
 /* The game's state as the host loaded it: a copy of the file (a replay
  * loads that, with emu_state_load_file: a state from another mGBA version
- * doesn't come back byte for byte from emu_state_save's), else a snapshot. */
+ * doesn't come back byte for byte from emu_state_save's), else a snapshot.
+ * _mem: a load from bytes with no file (a core's retro_unserialize), kept as
+ * that copy; b NULL: a snapshot. */
 static char traceStateFile[60];
+void second_trace_state_mem(const void* b, size_t n) {
+	if (!traceF) return;
+	snprintf(traceStateFile, sizeof(traceStateFile), "state-%d.ss", ++traceFiles);
+	if (!b || !trace_write(traceStateFile, b, n, NULL, 0)) traceStateFile[0] = 0;
+}
 void second_trace_state_file(const char* path) {
 	if (!traceF) return;
 	FILE* f = fopen(path, "rb");
@@ -1178,8 +1390,7 @@ void second_trace_state_file(const char* path) {
 	void* b = len > 0 ? malloc((size_t) len) : NULL;
 	bool ok = b && fread(b, 1, (size_t) len, f) == (size_t) len;
 	fclose(f);
-	snprintf(traceStateFile, sizeof(traceStateFile), "state-%d.ss", ++traceFiles);
-	if (!ok || !trace_write(traceStateFile, b, (size_t) len, NULL, 0)) traceStateFile[0] = 0;
+	second_trace_state_mem(ok ? b : NULL, (size_t) len);
 	free(b);
 }
 
@@ -1207,7 +1418,7 @@ static void trace_loaded(const uint8_t* block, size_t n) {
 }
 
 static void trace_step_end(void) {
-	if (traceF && sec.emu && sec.emu->fb) memcpy(traceGame, sec.emu->fb, sizeof(traceGame));
+	if (traceF && sec.emu && emu_fb_ready(sec.emu)) emu_fb_copy(sec.emu, traceGame);
 }
 
 /* What the screens show now (as of the last second_step), into dir/name.second
@@ -1230,7 +1441,7 @@ void second_trace_shot(const char* name) {
 	else if (kind == SHOWN_MAP) px = traceMap, w = traceMapW, h = traceMapH;
 	else if (kind == SHOWN_LOGO) {
 		int sub = 1;
-		if (second_idle_picture(&idle, &w, &h, &sub) == IDLE_PIC) px = idle;
+		if (second_idle_picture(&idle, &w, &h, &sub) >= IDLE_PIC) px = idle;
 		else w = h = 0;
 	}
 	if (!px) w = h = 0;
@@ -1244,4 +1455,3 @@ void second_trace_shot(const char* name) {
 	trace_write(fname, ghead, sizeof(ghead), traceGame, sizeof(traceGame));
 	trace("shot %s", base);
 }
-
