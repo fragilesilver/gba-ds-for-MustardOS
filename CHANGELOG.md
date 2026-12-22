@@ -4,6 +4,20 @@
 
 Upstream GBA DS v1.9.5 (its sections below, from v1.9.1) with muOS support. Since v1.9+muos:
 
+### From upstream
+- **40 new games with a second screen**, among them Crash Bandicoot and Spyro's three games each, Yu-Gi-Oh!'s four, Tales of Phantasia, Gunstar Super Heroes, Super Monkey Ball Jr., WarioWare, Inc., Dragon Ball: Advanced Adventure, The Lord of the Rings' two, Max Payne, Street Fighter Alpha 3, Medabots, Jet Grind Radio and a dozen racing games (Konami Krazy Racers, Banjo-Pilot, GT Advance and more).
+- **Kirby Tilt 'n' Tumble** (Game Boy Color) plays with the left stick, and R flicks the device up to jump.
+- **Fixes**, among them: rewinding no longer brings back the wrong moment now and then, and Pinball tables over both screens no longer show wrong tiles.
+- A new setting, **Rewind/Fast Forward on-screen indicators** (Settings > Speed and sound), turns the rewind and fast-forward signs off.
+
+### Changed on muOS
+- Fast forward switched on with Menu + R2 shows upstream's new small fast-forward key in the game's top right corner, as rewind shows its own in the top left.
+
+### Known issues
+- Still untested on a device: Andromeda, sharing save states with RetroArch, the Game Boy core entries, Game Boy Player rumble on muOS's motor.
+- Game Boy and Game Boy Color saves are shared with RetroArch's mGBA core, not Gambatte: set those folders' RetroArch core to mGBA to go back and forth.
+- Settings > Screens > Layout (One screen) changes nothing on muOS's one-screen handhelds: use One display for the layout.
+
 ## v1.9.5 (2026-12-20)
 
 ### New games
