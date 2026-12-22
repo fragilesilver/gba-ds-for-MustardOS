@@ -110,10 +110,7 @@ it lives here:
   release time, fast-forwarded to the release commit. The owner creates
   GitHub releases and tags by hand (sessions get HTTP 403 on releases and
   can't push tags).
-  Other branches are kept only as `archive/<name>` (work worth keeping that
-  isn't in `dev`: `archive/ffta-hud`, the first FFTA second screen;
-  `archive/pokedaisy-poc`, the PokeDaisy companion proof of concept); a
-  finished topic branch is deleted once merged. Sessions can create branches
+  A finished topic branch is deleted once merged. Sessions can create branches
   but get HTTP 403 deleting them: the owner deletes them on GitHub (the
   "Block force pushes" ruleset blocks deletion and updates on every branch
   for everyone but the owner and the Claude app).
@@ -200,8 +197,8 @@ it lives here:
   ref=BRANCH`); link the run.
 - **Widescreen and other aspect-ratio patches: send the IPS, not a test
   build** (the owner's rule, Nov 27, 2026). When the work is a game's patch
-  under `widescreen/` (with its build source in `tools/widepatches/`, rule,
-  case and fixtures) and changes nothing the app is built from (`src/`, the
+  under `widescreen/` (docs/WIDESCREEN.md, "Adding a game's patches":
+  with its rule, case and fixtures) and changes nothing the app is built from (`src/`, the
   Makefile, `scripts/`, `dist/`, `web/`: check with `git diff --stat
   <last release> -- src Makefile scripts dist web`), the released app (v1.6.5
   on) already applies it, so a test build adds nothing: send the `.ips` file
@@ -337,7 +334,7 @@ into `dev` once it's in good shape, so that `dev` stays releasable.
   branch, run `tools/regress.py <slug>`, then merge the branch into `dev` in
   one step. In that same merge, the changelog line goes under the open
   version, the game into `wiki/Supported-games.md` (table and section) and
-  the README's count, and the "For the merge" heading comes out of the rules
+  `docs/games/README.md`'s table (title, prefix, releases), and the README's count, and the "For the merge" heading comes out of the rules
   file. Then run only the cases the merge needs (the game's own, plus the
   cases of any shared code the branch changed: `tools/regress.py --changed`
   against the merge's first parent), never the full suite (that runs once,
@@ -421,8 +418,9 @@ release zip, which replaces the main install.
   `LIBMGBA_ONLY` (that forces zlib off; .zip ROMs need it), and LTO off.
 - **mGBA is patched for speed** (the owner's decision, Dec 3, 2026): the
   patches in `third_party/mgba-patches/` (eight of cmyksoda's, from the 3DS port, and
-  two of GBA DS's own: `cpu-speed.patch` and `gba-dma-fifo-state.patch`, a fix for
-  states saved mid sound-FIFO DMA, Dec 7, 2026; MPL-2.0; its README says what each
+  three of GBA DS's own: `cpu-speed.patch`, `gba-dma-fifo-state.patch`, a fix for
+  states saved mid sound-FIFO DMA, Dec 7, 2026, and `rewind-pending-diff.patch`, a fix for
+  rewinding to a wrong state, issue #156, Dec 10, 2026; MPL-2.0; its README says what each
   does), applied in `series` order by `mgba_patch` in
   `scripts/mgba-options.sh` after every build script's clone, and by module.yml.
   They mean the same results with fewer instructions: checked by the full
@@ -664,9 +662,9 @@ release zip, which replaces the main install.
   GitHub run keeps). By
   default regress.py also runs the app unpaced (`GBADS_NOPACE=1`) and
   drawing only screenshot and touch frames (`GBADS_DRAW_SHOTS_ONLY=1`),
-  the CPU count + 1 cases at a time: the full suite takes about 27 minutes
-  on a session's 2 cores (1421 cases, Nov 16, 2026; it grows with the
-  cases; more drawing every frame). `--paced` runs as
+  the CPU count + 1 cases at a time: the full suite took about 27 minutes
+  on a session's 2 cores (1421 cases, Nov 16, 2026; there are 3354 on Dec 11,
+  2026, so expect longer; more drawing every frame). `--paced` runs as
   players do. The container's disk can fill up: clear `build/regress` and
   old `dist/` zips. A check that a screen shows nothing there (GEN-1): on
   a live second screen (a HUD over the logo, a card, a podium) it looks
@@ -736,9 +734,7 @@ release zip, which replaces the main install.
   loaded / not loaded (KIND)`; bug reports' info.txt has a "Save states:"
   line (shared or not, the folder).
 - `profiles.c/.h` everything game-specific (MapProfile; Advance Wars 1 and
-  2 share their code, addresses in `awRegions`; Final Fantasy Tactics
-  Advance's first second screen, with its UI-sprite tagging ROM patch, is
-  kept on the branch `archive/ffta-hud`): how to open the
+  2 share their code, addresses in `awRegions`): how to open the
   map, screen and memory probes, crops, captureHide/underHide sprite rules,
   logo extraction, regional variants (`variants[]` + patch functions), and
   for logo-only games (Tony Hawk's Pro Skater 2) the `snap` screen copy and
@@ -746,9 +742,30 @@ release zip, which replaces the main install.
   map and HUD kept for after; Super Mario Advance 4's World-e castle hall;
   the logo stays until a new HUD picture is drawn, at most a second),
   `hud.freeze` (the HUD picture held as it is while they match: SMA4's
-  status bar sliding off), `hud.offAfter` (the HUD off from when they match
+  status bar sliding off), `hud.statePic` (a state saved while `stay`
+  matches, a pause, keeps the last live HUD picture: Nicktoons Racing,
+  whose game keeps no HUD in memory while paused), `hud.offAfter` (the HUD off from when they match
   until `on[0]` stops: Superstar Saga's results and level-ups, to the
-  battle's end). A profile whose `composePages` gives pages that turn on a timer (a status screen's three pages, the party's members) sets `pages` (not a marker's blinking frames: they restart with each capture, pages keep their place); it is also what a Toggle row `pages` means (GEN-14), and toggle.c's `second_page()` is the one place that says which page is up; `pagesRestart` makes them start again at the first with each new subject even with the toggle off (Golden Sun's battle Status, the one choosing first: `toggle_new_subject`). Adding a game mostly means a profile.
+  battle's end). A `statePic` state keeps its picture in the second-screen
+  block, section `HUDP`, and brings it up at once when loaded; an older
+  state has none, so the scenery alone comes up. `hud_setup` makes the
+  picture's room for such a profile only, and `freeze` must use the same
+  probe as `stay`.
+  `SpriteRule.modes` (the sprite modes a rule applies to: every matcher reads it), `hud.onAgain` and
+  `hud.onCold` (with `onWith`, `on` alone brings the split back soon after it went, or where those probes
+  match), `hud.onSoon` (probes that count as `on` a frame early), `hud.alt.objs`, `hud.alt.onOr` and
+  `onOrHold` (the other layer's own sprites, and moments that turn it on), `hud.drawWith` and `hud.holdClear`
+  (the second screen's picture drawn only while a scene sprite shows, and held while a layer has holes), and
+  `hud.keepNotRewound` (`keep` holds nothing after a rewind to before the last HUD picture; `hud.hudAge`
+  counts the frames).
+  `hud.gameBack` (a pointer to a HudGameBack: the game's own layers held behind the game screen, with sprites lifted
+  over them; `hud_setup` allocates its pictures for such a profile only, where `emu_hud_game_backdrop` returns true:
+  not on armGBA, so the 3DS keeps the game's own screen).
+  `hud.slide` (the game screen's picture slid across the seam: `hud.gameShown`, which game.c and the libretro
+  core's core_draw show instead of the game's) and `hud.replay` (the last HUD pictures played on while the
+  picture is held); neither runs where the app draws the HUD as layers, and both allocate at first use and free in
+  `hud_close`.
+  A profile whose `composePages` gives pages that turn on a timer (a status screen's three pages, the party's members) sets `pages` (not a marker's blinking frames: they restart with each capture, pages keep their place); it is also what a Toggle row `pages` means (GEN-14), and toggle.c's `second_page()` is the one place that says which page is up; `pagesRestart` makes them start again at the first with each new subject even with the toggle off (Golden Sun's battle Status, the one choosing first: `toggle_new_subject`). Adding a game mostly means a profile.
 - **The second-screen module**, moved out of game.c without SDL so a libretro core can call it as the app does (discussion #75; built on the branch `libretro-core`, merged into `dev` Nov 27, 2026, its full regression run green; every step in the project's `claude/discussion-75-extraction-log.md`; `docs/LIBRETRO.md` is the guide for the core, which Davey-Hughes writes): `second.c` / `second.h` (its state, `SecondState sec`: the capture's pictures, the refresh, the still, the screen copy, the climb view, the toggle's state; and its calls), `hud.c` / `hud.h` (the HUD split and the fights' picture, `HudState hud`), `twins.c` (the Pinball copies and the tall view's composer, `update_tall`, handed the app's state in a `TallEnv`), `toggle.c` (the contextual toggle's state machine and `second_page()`), `workers.c` (the copies' worker threads), `rgba.c` (`rgba_resample`, also ui.c's) and `clamp.h` (SDL's own min / max / clamp macro text, so moved code computes exactly as before: they're type-generic, int stand-ins truncated the HUD's float scaling). What a core calls, in order (tools/second_driver.c is the reference): set `sec.emu / cfg / debug / romPath`, `sec.hooks` (present, presentGba, logoLoad, logoFree) and `hud.hooks` (presentHud, presentCombat, hasCombat, saveBmp); open the game (`emu_open` with its battery save, `profile_set_rom`; `emu_set_sync_work(true)` for exact runs with no threads of the module's or the core's own for that work); `second_game_start()`, `second_open(rom, code, screens)`, a first state if any, `second_loop_start()`; each frame `second_frame_start()`, the game's frame through `second_run_frame(keys)` (the copies run around it), `second_step(screens)`, then `second_shown(&dim)` says which picture the second screen shows; a frame the module doesn't step (a frontend's run-ahead or replay): `emu_frame_aside(&emu, keys)`, then `second_game_pieces()`, nothing else; a state load (a frontend's from memory: `emu_state_load_mem_through`, its battery save written through): `second_jump()`, `second_state_loaded(block, n)` (GBA DS's block, put back at the next frame), `second_new_subject()`; a restart: `emu_reset`, `second_jump()`, `second_restarted()`; the logo changed (finished extracting, or switched): `second_logo_changed()`; `second_state_save` with states; `second_idle_picture` / `logo_draw` for the logo; `second_close()` before the game's emulator is closed (a compilation's switch: `second_drop()` then `second_open`); `profiles_shutdown()` at the core's deinit (the profiles' own workers). game.c's `ss_setup` / `ss_switch`, `run_frame`, `state_load`, `restart_game`, `logo_refresh`, `draw_game` and the end of a game call the same (game.c writes the module's state itself only to set it up, `sec.emu` / `cfg` / hooks, to count frames, `sec.frame`, the host's, and in `rebuild_textures`, which puts every picture up again after the GPU lost its textures: an app-only event), with the app's own parts around them (controls, button settings, WarioWare's sensor and screens, Android pinning, swallow keys, the SNES layout's camera pan, rewind, rumble). The app's calls can be traced (`GBADS_MODULE_TRACE`: second.c `second_trace_begin`; a core traces a state it loads from memory with `second_trace_state_mem`) and replayed by the driver; regress.py's `"driver": true` cases check they give the same pictures (docs/TESTING.md). Keep anything only the module uses `static` in its own file; the headers are the module's interface.
 - `mapcap.c` map capture on a hidden second core in a background thread.
   A `room` key change starts one once it has held 3 frames (second.c `map_refresh_step`), calling
@@ -858,6 +875,12 @@ release zip, which replaces the main install.
   udev calibration puts bottom-panel touches in the right half of the layout.
   `dist/screens.sh` (run by launch.sh) powers DSI-1 on, places it right of
   DSI-2, maps touch to the whole layout, and restores all of it on exit.
+  **Since Dec 5, 2026 ROCKNIX runs KWin, not sway** (no swaymsg; outputs via
+  kscreen-doctor): DSI-1 stays on below DSI-2, lit only while a window covers
+  it, and fullscreen windows go to the top panel unless their title says
+  "Bottom" (or another word its `dualscreen.js` knows). ui.c names the window
+  on `DEVICE_SECOND_SCREEN` for it; screens.sh logs "no sway" and does
+  nothing (HW-3).
 - ROCKNIXDS (github.com/JorreFog/ROCKNIXDS, no longer developed) is ROCKNIX
   with dual-screen fixes (DSI-1 on, side by side, sway-touch off). The owner
   developed against it at first; GBA DS must work on stock ROCKNIX on its own.

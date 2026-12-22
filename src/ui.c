@@ -41,6 +41,13 @@ void ui_stick_dpad(bool on) {
 	stickDpad = on;
 }
 
+/* the left stick as it was last read (the pad pushed furthest), -1 to 1, right and down positive
+ * (GB-17: a Game Boy cartridge's tilt) */
+static float stickX, stickY;
+void ui_left_stick(float* x, float* y) {
+	*x = stickX, *y = stickY;
+}
+
 /* Retained views (below): Android's, and a leased panel's on Linux */
 #if defined(__ANDROID__) || defined(GBADS_DRM_LEASE)
 #define UI_RETAINED 1
@@ -913,8 +920,21 @@ bool ui_init(Config* c, bool wantDual) {
 #endif
 	if (dual && displays >= 2) {
 		nViews = 2;
-		if (!create_view(&views[0], 0, "GBA DS", true, 720, 480) ||
-		    !create_view(&views[1], 1, "GBA DS map", true, 720, 480)) {
+		/* HW-3, HW-2: ROCKNIX's KWin session (Dec 2026) sends every fullscreen
+		 * window to the top panel unless its title has a word such as "Bottom"
+		 * (its dualscreen.js), and lights the second panel (DEVICE_SECOND_SCREEN,
+		 * DSI-1) only while a window covers it: the window on that panel says so */
+		const char* secondOut = getenv("DEVICE_SECOND_SCREEN");
+		const char* titles[2] = { "GBA DS", "GBA DS map" };
+		for (int i = 0; i < 2 && secondOut && secondOut[0]; ++i) {
+			const char* name = SDL_GetDisplayName(i);
+			if (name && !strcmp(name, secondOut)) {
+				titles[i] = "GBA DS Bottom screen";
+				fprintf(stderr, "display %d (%s) is the system's second screen: its window is named for it\n", i, name);
+			}
+		}
+		if (!create_view(&views[0], 0, titles[0], true, 720, 480) ||
+		    !create_view(&views[1], 1, titles[1], true, 720, 480)) {
 			return false;
 		}
 	} else {
@@ -1192,15 +1212,29 @@ static void layout_screens(void) {
 			fprintf(stderr, "screens: %s on top (%dx%d over %dx%d; top_screen = %s)\n", appOnTop ? "the app's display" : "the second display",
 			        appOnTop ? w0 : w1, appOnTop ? h0 : h1, appOnTop ? w1 : w0, appOnTop ? h1 : h0, cfg->topScreen);
 		}
+#else
+		/* HW-3: a window per display, the top screen the one whose display is
+		 * higher in the layout (ROCKNIX's KWin, Dec 2026, numbers the bottom
+		 * panel DSI-1 display 0, at 0,768 below DSI-2). Displays side by side
+		 * or all at 0,0 (SDL's KMSDRM on BananaOS) keep display 0 on top, as
+		 * before. top_screen = app / second says which instead. */
+		SDL_Rect b0 = { 0 }, b1 = { 0 };
+		int d0 = SDL_GetWindowDisplayIndex(views[0].win), d1 = SDL_GetWindowDisplayIndex(views[1].win);
+		bool placed = d0 >= 0 && d1 >= 0 && d0 != d1 && SDL_GetDisplayBounds(d0, &b0) == 0 && SDL_GetDisplayBounds(d1, &b1) == 0;
+		bool appOnTop = !strcmp(cfg->topScreen, "app") ? true
+		                : !strcmp(cfg->topScreen, "second") ? false
+		                : !(placed && b1.y + b1.h <= b0.y);
+		static int logged = -1;
+		if (logged != appOnTop) {
+			logged = appOnTop;
+			fprintf(stderr, "screens: display %d on top (display %d at %d,%d, display %d at %d,%d; top_screen = %s)\n", appOnTop ? d0 : d1,
+			        d0, b0.x, b0.y, d1, b1.x, b1.y, cfg->topScreen);
+		}
 #endif
 		for (int i = 0; i < 2; ++i) {
 			int w, h;
 			view_size(i, &w, &h);
-#ifdef __ANDROID__
 			screens[appOnTop ? i : 1 - i] = (Screen) { i, { 0, 0, w, h } };
-#else
-			screens[i] = (Screen) { i, { 0, 0, w, h } };
-#endif
 		}
 		return;
 	}
@@ -1357,21 +1391,6 @@ void ui_tick(void) {
 
 uint64_t ui_ticks(void) {
 	return ticks;
-}
-
-/* The first controller's left stick, -32768..32767 each way, a little dead
- * zone in the middle; false with no controller */
-bool ui_left_stick(int* x, int* y) {
-	for (int p = 0; p < 8; ++p) {
-		if (!pads[p]) continue;
-		int ax = SDL_GameControllerGetAxis(pads[p], SDL_CONTROLLER_AXIS_LEFTX);
-		int ay = SDL_GameControllerGetAxis(pads[p], SDL_CONTROLLER_AXIS_LEFTY);
-		*x = abs(ax) < 4000 ? 0 : ax;
-		*y = abs(ay) < 4000 ? 0 : ay;
-		return true;
-	}
-	*x = *y = 0;
-	return false;
 }
 
 void ui_focus_alone(bool alone) {
@@ -1845,6 +1864,7 @@ static void read_buttons_into(bool* btnNow, bool consume) {
 	memset(btnNow, 0, sizeof(bool) * B_COUNT);
 	bool phys[SDL_CONTROLLER_BUTTON_MAX] = { 0 };
 	bool l2 = false, r2 = false;
+	float sx = 0, sy = 0;
 	for (int p = 0; p < 8; ++p) {
 		SDL_GameController* gc = pads[p];
 		if (!gc) continue;
@@ -1896,6 +1916,7 @@ static void read_buttons_into(bool* btnNow, bool consume) {
 #endif
 		int lx = SDL_GameControllerGetAxis(gc, SDL_CONTROLLER_AXIS_LEFTX);
 		int ly = SDL_GameControllerGetAxis(gc, SDL_CONTROLLER_AXIS_LEFTY);
+		if (fabsf(lx / 32767.0f) + fabsf(ly / 32767.0f) > fabsf(sx) + fabsf(sy)) sx = SDL_clamp(lx / 32767.0f, -1.0f, 1.0f), sy = SDL_clamp(ly / 32767.0f, -1.0f, 1.0f);
 		if (stickDpad) { /* (left_stick_dpad: off in a game, the stick does nothing there) */
 			if (lx < -16000) phys[SDL_CONTROLLER_BUTTON_DPAD_LEFT] = true;
 			if (lx > 16000) phys[SDL_CONTROLLER_BUTTON_DPAD_RIGHT] = true;
@@ -1903,6 +1924,7 @@ static void read_buttons_into(bool* btnNow, bool consume) {
 			if (ly > 16000) phys[SDL_CONTROLLER_BUTTON_DPAD_DOWN] = true;
 		}
 	}
+	if (consume) stickX = sx, stickY = sy;
 	/* keys set with the button mapper count as those controller buttons */
 	const Uint8* k = SDL_GetKeyboardState(NULL);
 	for (int i = 0; i < nKeyMap; ++i) {
@@ -2620,6 +2642,8 @@ static void fit_rect_at(const SDL_Rect* area, int w, int h, const char* mode, in
 	}
 	double s = SDL_min((double) area->w / w, (double) area->h / h);
 	if (!strcmp(mode, "integer") && s >= 1.0) s = (int) s;
+	/* a picture made at 2x (the HUD's): whole GBA pixels, so halves of its own */
+	if (!strcmp(mode, "integer-2x") && s >= 0.5) s = (int) (s * 2) / 2.0;
 	/* zoom: fill the height; whatever is wider than the area is cut off at
 	 * the sides (ui_image_pixels clips to the screen) */
 	if (!strcmp(mode, "zoom")) s = (double) area->h / h;
@@ -3010,6 +3034,7 @@ static SDL_Texture* shader_mask(int v, int dw, int dh, int gw, int gh, int kc);
 
 /* draw_pixels for the curve on the software renderer; false: couldn't (draw as usual) */
 static int upSlot; /* the upscaler's slot for the picture being drawn: its screen (ui_image_pixels) */
+static bool halfSteps; /* the picture being drawn is integer-2x's (ui_image_pixels) */
 static bool curve_sw(SDL_Renderer* ren, int v, SDL_Texture* src, int w, int h, const SDL_Rect* dst, int lcd, bool game) {
 	const uint32_t* pix = NULL;
 	int pw = w, ph = h;
@@ -3127,8 +3152,10 @@ static void image_pixels(int screen, SDL_Texture* const* texPerView, int w, int 
 	}
 	if (!strcmp(mode, "edges")) curve_setup(&pic, w, h);
 	upSlot = screen > 0 ? 1 : 0;
+	halfSteps = !strcmp(mode, "integer-2x");
 	draw_pixels(ren, v, src, w, h, &dst, lcd, layers, nLayers);
 	curveAxis = 0;
+	halfSteps = false;
 	if (clip) SDL_RenderSetClipRect(ren, hadClip ? &prev : NULL);
 }
 
@@ -3168,6 +3195,11 @@ static void draw_pixels(SDL_Renderer* ren, int v, SDL_Texture* src, int w, int h
 	bool smooth = cfg->filter == FILTER_SMOOTH;
 	int k = SDL_max(1, SDL_min(dst.w / w, dst.h / h));
 	bool exact = dst.w == w * k && dst.h == h * k;
+	/* integer-2x at an odd scale (1.5x, 2.5x...): made at 3x, 5x... and halved, so every GBA pixel is whole screen
+	 * pixels even where the picture has 2x detail; the grid then goes on at the screen's size (with Smooth too: a
+	 * whole-scale picture with the grid is drawn sharp, above and below) */
+	bool halved = halfSteps && !exact && (lcd || !smooth) && dst.w * 2 % w == 0 && dst.w * h == dst.h * w;
+	if (halved) k = dst.w * 2 / w;
 	int c = lcd > 1 ? lcd : 1; /* source pixels per grid cell, each way */
 	int gw = w / c, gh = h / c;
 	if (!lcd && (exact || smooth)) {
@@ -3195,13 +3227,21 @@ static void draw_pixels(SDL_Renderer* ren, int v, SDL_Texture* src, int w, int h
 		if (grid) put_pic(ren, grid, &dst);
 		return;
 	}
-	SDL_Texture* target = SDL_RenderTargetSupported(ren) ? pipe_target(v, w * k, h * k) : NULL;
+	/* The whole multiple the picture is made at before its linear scale to dst: the one nearest dst's size. The one
+	 * under it is enlarged, and its blended edges are as wide as that stretch (x1.33 from 2x on a 640x480 screen's
+	 * Full Width: a third of every GBA pixel's width each side, blurred); the one over it is shrunk, which blends at
+	 * most a screen pixel at each edge. Where the one under is nearer (x1.07 from 4x on a 1024x768 screen), it
+	 * stays: a smaller picture to make, and as sharp. */
+	int kt = k;
+	if (!exact && !halved && (double) dst.w / (w * k) > (double) (w * (k + 1)) / dst.w) kt = k + 1;
+	SDL_Texture* target = SDL_RenderTargetSupported(ren) ? pipe_target(v, w * kt, h * kt) : NULL;
 	if (!target) {
 		/* no render targets: draw directly, grid on top */
 		SDL_SetTextureScaleMode(src, SDL_ScaleModeNearest);
 		put_pic(ren, src, &dst);
 		if (lcd) {
-			SDL_Texture* grid = shader_mask(v, w * k, h * k, gw, gh, k * c);
+			SDL_Texture* grid = halved ? shader_mask(v, dst.w, dst.h, gw, gh, dst.w % gw ? 0 : dst.w / gw)
+			                           : shader_mask(v, w * k, h * k, gw, gh, k * c);
 			if (grid) put_pic(ren, grid, &dst);
 		}
 		return;
@@ -3213,15 +3253,19 @@ static void draw_pixels(SDL_Renderer* ren, int v, SDL_Texture* src, int w, int h
 	SDL_SetRenderTarget(ren, target);
 	SDL_SetTextureScaleMode(src, SDL_ScaleModeNearest);
 	SDL_RenderCopy(ren, src, NULL, NULL);
-	draw_layers(ren, v, layers, nLayers, 0, 0, k);
-	if (lcd) {
-		SDL_Texture* grid = shader_mask(v, w * k, h * k, gw, gh, k * c);
+	draw_layers(ren, v, layers, nLayers, 0, 0, kt);
+	if (lcd && !halved) {
+		SDL_Texture* grid = shader_mask(v, w * kt, h * kt, gw, gh, kt * c);
 		if (grid) SDL_RenderCopy(ren, grid, NULL, NULL);
 	}
 	SDL_SetRenderTarget(ren, NULL);
 	if (clipped) SDL_RenderSetClipRect(ren, &clipRect);
 	SDL_SetTextureScaleMode(target, exact ? SDL_ScaleModeNearest : SDL_ScaleModeLinear);
 	put_pic(ren, target, &dst);
+	if (lcd && halved) {
+		SDL_Texture* grid = shader_mask(v, dst.w, dst.h, gw, gh, dst.w % gw ? 0 : dst.w / gw);
+		if (grid) put_pic(ren, grid, &dst);
+	}
 }
 
 SDL_Rect ui_image_rect(int screen, int w, int h, const char* mode) {
@@ -3560,6 +3604,24 @@ static uint32_t rom_file_crc(const Config* c, const char* rom, bool compute) {
 	return rom_file_crc_ex(c, rom, compute, NULL);
 }
 
+/* The logo this run has just made, as image_load would give it, from memory (NULL if it isn't the one kept: logo_fresh_copy). */
+static SDL_Surface* fresh_surface(const char* path) {
+	unsigned char* px;
+	int w, h;
+	if (!logo_fresh_copy(path, &px, &w, &h)) return NULL;
+	SDL_Surface* s = SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_RGBA32);
+	if (s)
+		for (int y = 0; y < h; ++y) memcpy((Uint8*) s->pixels + y * s->pitch, px + y * w * 4, (size_t) w * 4);
+	free(px);
+	return s;
+}
+
+/* An extracted logo's file loaded, or the one just made from memory: on the 3DS a read of the card can wait for seconds. */
+static SDL_Surface* extracted_surface(const char* path) {
+	SDL_Surface* s = fresh_surface(path);
+	return s ? s : image_load(path);
+}
+
 /* A release's extracted logo already in logos/ that isn't like the release's (GEN-24): made
  * by a version from before that rule from a ROM GBA DS doesn't know (a translation's title
  * over the logo's layer: junk). Deleted, so it's made again (from a ROM it's like, or the
@@ -3570,15 +3632,19 @@ static void extracted_vet(const char* code, const char* path) {
 	for (int i = 0; i < nSeen; ++i) {
 		if (!strcmp(seen[i], path)) return;
 	}
-	if (!file_there(path)) return;
+	SDL_Surface* s = fresh_surface(path); /* (made in this run: looked at from memory) */
+	if (!s && !file_there(path)) return;
 	if (nSeen == capSeen) {
 		int cap = capSeen ? capSeen * 2 : 32;
 		char (*t)[1200] = realloc(seen, sizeof(*seen) * cap);
-		if (!t) return;
+		if (!t) {
+			if (s) SDL_FreeSurface(s);
+			return;
+		}
 		seen = t, capSeen = cap;
 	}
 	snprintf(seen[nSeen++], sizeof(*seen), "%s", path);
-	SDL_Surface* s = image_load(path);
+	if (!s) s = image_load(path);
 	SDL_Surface* c = s ? SDL_ConvertSurfaceFormat(s, SDL_PIXELFORMAT_ABGR8888, 0) : NULL; /* (R, G, B, A bytes) */
 	if (s) SDL_FreeSurface(s);
 	if (!c) return;
@@ -3593,6 +3659,7 @@ static void extracted_vet(const char* code, const char* path) {
 		                "doesn't know): deleted, to be made again\n",
 		        path, c->w, c->h, dist / 1000, dist % 1000);
 		remove(path);
+		logo_fresh_forget(path); /* (nor shown from memory: made again, as when it was read from the file) */
 		seen[--nSeen][0] = 0; /* (looked at again once it's made again) */
 	}
 	free(rgba);
@@ -3607,6 +3674,8 @@ static bool extracted_path_for(const Config* c, const char* rom, const char* cod
 	const MapProfile* prof = profile_find(code);
 	uint32_t fileCrc = 0;
 	if (prof && prof->logoPerRom) {
+		/* (the logo just made from this file: its name is known, and its checksum is a stat of the ROM, a wait on the card) */
+		if (rom && logo_fresh_name(rom, path, n)) return true;
 		bool pending;
 		fileCrc = rom_file_crc_ex(c, rom, compute, &pending);
 		if (!fileCrc && pending) { /* (the game list: the checksum's being worked out; no path yet) */
@@ -3842,7 +3911,7 @@ static SDL_Surface* sized_surface(const Config* c, const char* rom, const char* 
 	char ref[1200];
 	extracted_path(c, rom, code, crc, ref, sizeof(ref));
 	int refH = 0;
-	SDL_Surface* r = image_load(ref);
+	SDL_Surface* r = extracted_surface(ref);
 	if (r) refH = r->h, SDL_FreeSurface(r);
 	if (scrapedCache.s && !strcmp(scrapedCache.src, src) && scrapedCache.refH == refH && scrapedCache.pixelate == (c->customLogos == CL_PIXELATED)) {
 		*sub = scrapedCache.sub;
@@ -4005,7 +4074,7 @@ SDL_Surface* ui_logo_surface(const Config* c, const char* rom, const char* code,
 		extracted_path(c, rom, code, crc, path, sizeof(path));
 	}
 	*pixelArt = true;
-	SDL_Surface* s = image_load(path);
+	SDL_Surface* s = extracted_surface(path);
 	if (!s && logo_mod_crc(code, crc)) {
 		/* a known mod's own not made yet: the release's meanwhile (GEN-20) */
 		extracted_path(c, rom, code, 0, path, sizeof(path));
@@ -4039,7 +4108,7 @@ bool ui_load_logo(const Config* c, const char* rom, const char* code, uint32_t c
 	}
 	/* otherwise the one extracted from the game's own title screen */
 	*pixelArt = true;
-	if (ui_load_image(ext, tex, w, h, false)) return true;
+	if (textures_from(extracted_surface(ext), tex, w, h, false)) return true;
 	if (rom) logo_request(rom, code, mod, ext);
 	if (!mod) return false;
 	/* a known mod's own not made yet: the release's meanwhile (GEN-20) */

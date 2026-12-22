@@ -1,6 +1,6 @@
 clrmamepro (
 	name "Nintendo - Game Boy Advance (GBA DS supported)"
-	description "Nintendo - Game Boy Advance (GBA DS supported): the official dumps of the games GBA DS supports, 464 entries"
+	description "Nintendo - Game Boy Advance (GBA DS supported): the official dumps of the games GBA DS supports, 584 entries"
 	version "2026.11.14"
 	comment "Made by tools/make_dumps.py from No-Intro's list as libretro-database keeps it: don't edit, re-run it."
 	homepage "https://github.com/kyannon/gba-ds"
@@ -25,6 +25,27 @@ game (
 	language "English"
 	serial "A2GJ"
 	rom ( name "Advance GT2 (Japan) (En).gba" size 8388608 crc EDCB7D46 md5 B1CA40E6E5815DA256890ECAAB1B5D73 sha1 C3988CDA910F181AD989D3E157F4EBDC405ECDA3 serial "A2GJ" )
+)
+game (
+	name "Advance GTA (Japan) (En)"
+	region "Japan"
+	language "English"
+	serial "AG7J"
+	rom ( name "Advance GTA (Japan) (En).gba" size 8388608 crc FDC82E98 md5 65FB37341BB23E897DEAA49E17EE3BC0 sha1 9D8C6C6242F4C61886AAFCAAB602CE80DFF3A226 serial "AG7J" )
+)
+game (
+	name "Advance GTA (Japan) (En) (Rev 1)"
+	region "Japan"
+	language "English"
+	serial "AG7J"
+	rom ( name "Advance GTA (Japan) (En) (Rev 1).gba" size 8388608 crc FCA59484 md5 266DA549741DBC9B9C902C113B13B4B6 sha1 D93ABA5E7F1195F357578106940E2BD916DCF02D serial "AG7J" )
+)
+game (
+	name "Advance Rally (Japan) (En)"
+	region "Japan"
+	language "English"
+	serial "AR7J"
+	rom ( name "Advance Rally (Japan) (En).gba" size 8388608 crc 86ED2599 md5 A822DD94AD89EA5FE660A2564D6558A5 sha1 020FB5BD11D39AEE583FB0E2FEA848ED2BBE0BF2 serial "AR7J" )
 )
 game (
 	name "Advance Wars (Europe) (En,Fr,De,Es)"
@@ -139,6 +160,19 @@ game (
 	region "Spain"
 	serial "BKZS"
 	rom ( name "Banjo-Kazooie - La Venganza de Grunty (Spain).gba" size 8388608 crc 32544634 md5 656B49E4DB1A3AD6475B29C347A4FEFC sha1 3B948A1CB1790C16C7A3FFF9C0CFBF95A973200D serial "BKZS" )
+)
+game (
+	name "Banjo-Pilot (Europe) (En,Fr,De,Es,It)"
+	region "Europe"
+	language "English / French / German / Spanish / Italian"
+	serial "BAJP"
+	rom ( name "Banjo-Pilot (Europe) (En,Fr,De,Es,It).gba" size 16777216 crc B98DE3A4 md5 3AC5633408CB7AC50247CDBA396C5536 sha1 5203F49C3B372B49DCB5C23F0DCBBB8432336081 serial "BAJP" )
+)
+game (
+	name "Banjo-Pilot (USA)"
+	region "USA"
+	serial "BAJE"
+	rom ( name "Banjo-Pilot (USA).gba" size 16777216 crc 6E4030A1 md5 1D55A0E331301A7D36AC326F3D8DC007 sha1 58551D404C46B14CE3611DBFB70848E05BEC2DAC serial "BAJE" )
 )
 game (
 	name "Battle Network - Rockman EXE (Japan)"
@@ -300,6 +334,12 @@ game (
 	rom ( name "Car Battler Joe (USA).gba" size 8388608 crc EA0A1B94 md5 37A569F4B2EE0818F89117A5CC958E83 sha1 5C9982A230EBF6C93B1706A242D2149FC052A37C serial "ACBE" )
 )
 game (
+	name "Cartoon Network Speedway (USA)"
+	region "USA"
+	serial "ANRE"
+	rom ( name "Cartoon Network Speedway (USA).gba" size 4194304 crc 066A2705 md5 B3F65540EEA88983C63E454B34D3028E sha1 26AFA157C527DCAA5A4FA0ECCC772426156320D8 serial "ANRE" )
+)
+game (
 	name "Castlevania (Europe)"
 	region "Europe"
 	serial "AAMP"
@@ -429,10 +469,73 @@ game (
 	rom ( name "Castlevania - Harmony of Dissonance (USA) (Castlevania Advance Collection).gba" size 8388608 crc 3A1E789A md5 35DB4A2BACDEC253672DB68E73A41005 sha1 58A562662F416846B7E3575DA2844F2FDA72F6C1 serial "ACHE" )
 )
 game (
+	name "Crash Bandicoot - The Huge Adventure (USA)"
+	region "USA"
+	serial "ACQE"
+	rom ( name "Crash Bandicoot - The Huge Adventure (USA).gba" size 8388608 crc 034D2D4B md5 32D74527BFE723470C2C5406C325FB59 sha1 5A2651C78BB8A1D707E3C3AF1F46FB64E2104198 serial "ACQE" )
+)
+game (
+	name "Crash Bandicoot 2 - N-Tranced (Europe) (En,Fr,De,Es,It,Nl)"
+	region "Europe"
+	language "English / French / German / Spanish / Italian / Dutch"
+	serial "AC8P"
+	rom ( name "Crash Bandicoot 2 - N-Tranced (Europe) (En,Fr,De,Es,It,Nl).gba" size 8388608 crc 0F1D06A0 md5 03BEECD053B2DDF56341A6A981C561FC sha1 EE9234CA15BA2CAA71FAD7D6AF71E27B2030AE0B serial "AC8P" )
+)
+game (
+	name "Crash Bandicoot 2 - N-Tranced (USA)"
+	region "USA"
+	serial "AC8E"
+	rom ( name "Crash Bandicoot 2 - N-Tranced (USA).gba" size 8388608 crc 2E16184A md5 617B2B2590E2925228DBDB162B05D6F6 sha1 972158859EA08AA5746AB2E0D4C81AC43728ADFF serial "AC8E" )
+)
+game (
+	name "Crash Bandicoot Advance (Japan)"
+	region "Japan"
+	serial "ACUJ"
+	rom ( name "Crash Bandicoot Advance (Japan).gba" size 8388608 crc 64767B34 md5 B7F7CBC994934461DB0A94CB8B752873 sha1 409814B6CCA882F7F1CDBEBBA9503D77B6297EEC serial "ACUJ" )
+)
+game (
+	name "Crash Bandicoot Advance - Wakuwaku Tomodachi Daisakusen! (Japan)"
+	region "Japan"
+	serial "BKDJ"
+	rom ( name "Crash Bandicoot Advance - Wakuwaku Tomodachi Daisakusen! (Japan).gba" size 16777216 crc 0E6A4FEE md5 9CC426F1CCBB18F1E156F6F9EE28D2FC sha1 6BC7E3D8DB8A56447532A6DC8D065CEC243ABCB9 serial "BKDJ" )
+)
+game (
+	name "Crash Bandicoot Advance 2 - Guruguru Saimin Dai-panic! (Japan)"
+	region "Japan"
+	serial "AC8J"
+	rom ( name "Crash Bandicoot Advance 2 - Guruguru Saimin Dai-panic! (Japan).gba" size 8388608 crc 04FBA7CF md5 3B11E4CEF56904BBD309690A3CA4F79F sha1 085597AA8E804C33BAC388FBA854F5B2772EC8C8 serial "AC8J" )
+)
+game (
 	name "Crash Bandicoot Bakusou! Nitro Cart (Japan)"
 	region "Japan"
 	serial "BCNJ"
 	rom ( name "Crash Bandicoot Bakusou! Nitro Cart (Japan).gba" size 8388608 crc 70F8291F md5 10E701D275BB9B34B4C451BF8A611495 sha1 9F80049A5C79894931651F47C634FEE9F8CB62AD serial "BCNJ" )
+)
+game (
+	name "Crash Bandicoot Fusion (Europe) (En,Fr,De,Es,It)"
+	region "Europe"
+	language "English / French / German / Spanish / Italian"
+	serial "BD4P"
+	rom ( name "Crash Bandicoot Fusion (Europe) (En,Fr,De,Es,It).gba" size 16777216 crc F24C8E77 md5 15E37FB594C2DFE85B8B7BA3B7E565BD sha1 E29CB4309D2E94974C34DCEA42C8AB7E90134B55 serial "BD4P" )
+)
+game (
+	name "Crash Bandicoot Purple - Ripto's Rampage (USA)"
+	region "USA"
+	serial "BD4E"
+	rom ( name "Crash Bandicoot Purple - Ripto's Rampage (USA).gba" size 16777216 crc FC284E05 md5 A9C93A07964AA816A8E226AE0C735A41 sha1 35D1C8C90890BF7CE66306E6C06A3676A723DCF3 serial "BD4E" )
+)
+game (
+	name "Crash Bandicoot Purple - Ripto's Rampage (USA) (Rev 1)"
+	region "USA"
+	serial "BD4E"
+	rom ( name "Crash Bandicoot Purple - Ripto's Rampage (USA) (Rev 1).gba" size 16777216 crc 3DDF07A1 md5 24EF180602E0658BBE38FABC5D09894C sha1 B14DA39B82D9C69F60DEDA179C073A14D07D5CE7 serial "BD4E" )
+)
+game (
+	name "Crash Bandicoot XS (Europe) (En,Fr,De,Es,It,Nl)"
+	region "Europe"
+	language "English / French / German / Spanish / Italian / Dutch"
+	serial "ACQP"
+	rom ( name "Crash Bandicoot XS (Europe) (En,Fr,De,Es,It,Nl).gba" size 8388608 crc CCFD654F md5 B282E479E10AEA057E762DE7B9D4CA4B sha1 BDD061E1B5187C0528928EC0DDB6886B1DE16970 serial "ACQP" )
 )
 game (
 	name "Crash Nitro Kart (Europe) (En,Fr,De,Es,It,Nl)"
@@ -473,6 +576,18 @@ game (
 	rom ( name "DK - King of Swing (USA).gba" size 8388608 crc D610B239 md5 054223E916F9A4F543812AE795145CB5 sha1 8F8B10B09D5169B097840DF36CCA5C67C216BEDA serial "BBKE" )
 )
 game (
+	name "DemiKids - Dark Version (USA)"
+	region "USA"
+	serial "AC5E"
+	rom ( name "DemiKids - Dark Version (USA).gba" size 8388608 crc 1BAB58BD md5 4A28DAA8F0C619AD90CA97B3B941353D sha1 F3DBC8C6D58C33B88C28306F54FF742DA1C8D6C9 serial "AC5E" )
+)
+game (
+	name "DemiKids - Light Version (USA)"
+	region "USA"
+	serial "AL4E"
+	rom ( name "DemiKids - Light Version (USA).gba" size 8388608 crc DC4357C4 md5 F87A7DC67415D1F4C16CC430FCF98D9D sha1 8BC80EB5F08BFA83597483390B18092D9A12700D serial "AL4E" )
+)
+game (
 	name "Densetsu no Stafy (Japan)"
 	region "Japan"
 	serial "ASTJ"
@@ -509,10 +624,55 @@ game (
 	rom ( name "Densetsu no Stafy 3 (Japan) (Rev 1) (Virtual Console).gba" size 16777216 crc 59CA95C6 md5 4133D617F0A38053682FEFB3AE752F6B sha1 5506CBCFA1A275441F365099822A583C80397FDE serial "B3DJ" )
 )
 game (
+	name "Digimon Racing (Europe) (En,Fr,De,Es,It)"
+	region "Europe"
+	language "English / French / German / Spanish / Italian"
+	serial "BDGP"
+	rom ( name "Digimon Racing (Europe) (En,Fr,De,Es,It).gba" size 8388608 crc 4F1B0157 md5 2AF323F1B5A498D3060B5B8FB94410ED sha1 39A54C21E881634C8587496DC36FD5BB871AD4EB serial "BDGP" )
+)
+game (
+	name "Digimon Racing (Japan)"
+	region "Japan"
+	serial "BDJJ"
+	rom ( name "Digimon Racing (Japan).gba" size 8388608 crc C50468A8 md5 BC1769F39636FCA6E05EFDF0B2431B35 sha1 F8C5729A75D1A76919F19AA867B26559650DD109 serial "BDJJ" )
+)
+game (
+	name "Digimon Racing (USA) (En,Fr,De,Es,It)"
+	region "USA"
+	language "English / French / German / Spanish / Italian"
+	serial "BDGE"
+	rom ( name "Digimon Racing (USA) (En,Fr,De,Es,It).gba" size 8388608 crc DADD4C10 md5 0B8E817C956BF56035C3A5C73174F81B sha1 37C0BC3C8FC1B79EFD18121FEC6F2DF97DDB3BDF serial "BDGE" )
+)
+game (
 	name "Downtown - Nekketsu Monogatari EX (Japan)"
 	region "Japan"
 	serial "BDTJ"
 	rom ( name "Downtown - Nekketsu Monogatari EX (Japan).gba" size 4194304 crc 32E9A0BD md5 B0CB6DC69206ED9B20496E49AE2840CC sha1 9F5CB4E49F6B724FB5D907D291C5F179FCF1C360 serial "BDTJ" )
+)
+game (
+	name "Dragon Ball - Advance Adventure (Japan)"
+	region "Japan"
+	serial "BDVJ"
+	rom ( name "Dragon Ball - Advance Adventure (Japan).gba" size 16777216 crc 8A06337A md5 DDA55EE90530B82555F0F37CBAA90B9F sha1 BBD47A73717729183F4516E7F2F4AFA6756ACE44 serial "BDVJ" )
+)
+game (
+	name "Dragon Ball - Advance Adventure (Korea)"
+	region "Korea"
+	serial "BDVK"
+	rom ( name "Dragon Ball - Advance Adventure (Korea).gba" size 16777216 crc 4E2CC84D md5 6DDC7F2D8949448C198FC1183BCBCB0B sha1 642D6D5ED9D1C9DCACD59B2F11C07CF54B9CD0E7 serial "BDVK" )
+)
+game (
+	name "Dragon Ball - Advanced Adventure (Europe) (En,Fr,De,Es,It)"
+	region "Europe"
+	language "English / French / German / Spanish / Italian"
+	serial "BDVP"
+	rom ( name "Dragon Ball - Advanced Adventure (Europe) (En,Fr,De,Es,It).gba" size 16777216 crc 6C135820 md5 CB14DF09EA41694532A9327510BB28C1 sha1 E49AE836B14F84DC8CD817BF912FCDCE82D8A587 serial "BDVP" )
+)
+game (
+	name "Dragon Ball - Advanced Adventure (USA)"
+	region "USA"
+	serial "BDVE"
+	rom ( name "Dragon Ball - Advanced Adventure (USA).gba" size 16777216 crc 7D7306DF md5 442BAB94B7B3BA7E4A8799D18DE52731 sha1 1338584D8CFA57402603197E65D2E2FF0184D24F serial "BDVE" )
 )
 game (
 	name "Dragon Ball Z - Buu's Fury (USA)"
@@ -564,6 +724,32 @@ game (
 	region "USA"
 	serial "BD6E"
 	rom ( name "Duel Masters - Kaijudo Showdown (USA).gba" size 8388608 crc 804E5DE2 md5 02F23BF2F90126574BC0DE0752BED485 sha1 4A818E070B9097CCFB0D73B2B13636CA4B774A4F serial "BD6E" )
+)
+game (
+	name "Duel Masters - Sempai Legends (Europe) (En,Fr,De,Es,It)"
+	region "Europe"
+	language "English / French / German / Spanish / Italian"
+	serial "AA9P"
+	rom ( name "Duel Masters - Sempai Legends (Europe) (En,Fr,De,Es,It).gba" size 8388608 crc 2FFF9BA9 md5 5F412F4E7ED5603152BCED92F5B6884A sha1 9603C135ACAAD05D1AA0FF007A26A41BFBC68B1C serial "AA9P" )
+)
+game (
+	name "Duel Masters - Sempai Legends (USA)"
+	region "USA"
+	serial "AA9E"
+	rom ( name "Duel Masters - Sempai Legends (USA).gba" size 8388608 crc 1CE344CA md5 2ADEB64FF470FB08A472F3CB6F5D7D44 sha1 524418EEE05520A9A1E6B12918780435698C06E1 serial "AA9E" )
+)
+game (
+	name "Duel Masters - Shadow of the Code (Europe) (En,Fr,De,Es,It)"
+	region "Europe"
+	language "English / French / German / Spanish / Italian"
+	serial "BDUP"
+	rom ( name "Duel Masters - Shadow of the Code (Europe) (En,Fr,De,Es,It).gba" size 16777216 crc 9D429F3E md5 23AAC6D60E04EEF54CEC26066FA2D4C3 sha1 F611FFC79AD099EA53DBBEA98AC179DA81904E6B serial "BDUP" )
+)
+game (
+	name "Duel Masters - Shadow of the Code (USA)"
+	region "USA"
+	serial "BDUE"
+	rom ( name "Duel Masters - Shadow of the Code (USA).gba" size 16777216 crc 94D9053D md5 7E4B22C8A115D33A30A3E130884CDE5D sha1 88B4D57BCFDA1E8E96656395D80C2552CA4066FE serial "BDUE" )
 )
 game (
 	name "Eragon (Europe) (En,Fr,De,Es,It)"
@@ -899,6 +1085,24 @@ game (
 	rom ( name "Fire Emblem - The Sacred Stones (USA, Australia).gba" size 16777216 crc A47246AE md5 005531FEF9EFBB642095FB8F64645236 sha1 C25B145E37456171ADA4B0D440BF88A19F4D509F serial "BE8E" )
 )
 game (
+	name "GT Advance - Championship Racing (USA, Europe)"
+	region "USA / Europe"
+	serial "ACAE"
+	rom ( name "GT Advance - Championship Racing (USA, Europe).gba" size 8388608 crc 8C411ACC md5 1CE4441B3142B480E03CFFE290B00CE6 sha1 3A85E462D002FF5577E4434110B17459FE6867D6 serial "ACAE" )
+)
+game (
+	name "GT Advance 2 - Rally Racing (Europe)"
+	region "Europe"
+	serial "AGWP"
+	rom ( name "GT Advance 2 - Rally Racing (Europe).gba" size 8388608 crc 73411578 md5 93C6A92B841B2F3CAD5CDC4E62112E61 sha1 8185C05C709B2E1CEADEDD905F7F38107DECBDCD serial "AGWP" )
+)
+game (
+	name "GT Advance 2 - Rally Racing (USA)"
+	region "USA"
+	serial "AGWE"
+	rom ( name "GT Advance 2 - Rally Racing (USA).gba" size 8388608 crc F335DB88 md5 C0B296EFEA186B82F921CF0E9A6A6EF4 sha1 7A7C2A76BC5C7995B5186D90C5FDD7BC303F0E85 serial "AGWE" )
+)
+game (
 	name "GT Advance 3 - Pro Concept Racing (Europe)"
 	region "Europe"
 	serial "A2GP"
@@ -1027,6 +1231,25 @@ game (
 	rom ( name "Grand Theft Auto (USA).gba" size 16777216 crc 1FA131E8 md5 2C8EF9CCE9F46B55247468EA449AEADE sha1 742FC0062AD930253FFEA449953061381577649E serial "BGTE" )
 )
 game (
+	name "Gunstar Future Heroes (Europe) (En,Ja,Fr,De,Es,It)"
+	region "Europe"
+	language "English / Japanese / French / German / Spanish / Italian"
+	serial "BHGP"
+	rom ( name "Gunstar Future Heroes (Europe) (En,Ja,Fr,De,Es,It).gba" size 8388608 crc 8C541D13 md5 5A3DB0C384D089BDA397E395DF4270F8 sha1 F30AB501B09026AE045FAF8573220D4F9C113376 serial "BHGP" )
+)
+game (
+	name "Gunstar Super Heroes (Japan)"
+	region "Japan"
+	serial "BGXJ"
+	rom ( name "Gunstar Super Heroes (Japan).gba" size 8388608 crc 6D4307F7 md5 ED09ECF8C9D1AE485CF3C12CF2184756 sha1 6894ED29AF5A1603C72E3B55047A5C9F5D5DDB6B serial "BGXJ" )
+)
+game (
+	name "Gunstar Super Heroes (USA)"
+	region "USA"
+	serial "BHGE"
+	rom ( name "Gunstar Super Heroes (USA).gba" size 8388608 crc 7CD86B02 md5 A5B75829DEBC9262B08076A94C8473EB sha1 5F3CE44716754BF0423AEDDE7CB1693CEA328A0D serial "BHGE" )
+)
+game (
 	name "Hardcore Pinball (USA, Europe)"
 	region "USA / Europe"
 	serial "AH6E"
@@ -1092,6 +1315,18 @@ game (
 	region "Japan"
 	serial "A7KJ"
 	rom ( name "Hoshi no Kirby - Yume no Izumi Deluxe (Japan) (Virtual Console).gba" size 8388608 crc 15235965 md5 EA3F88E07FF1C9D6BBBAD20E0C7EFA8E sha1 03D0EE2DD5365606B4539EA5707BA6B42E4B7CB9 serial "A7KJ" )
+)
+game (
+	name "Jet Grind Radio (USA)"
+	region "USA"
+	serial "AJRE"
+	rom ( name "Jet Grind Radio (USA).gba" size 8388608 crc AE4142B5 md5 FF50E8973ADF12604CA70E15ACB108DB sha1 8F10E828DFE6387BE8A1BADB1104698C54163411 serial "AJRE" )
+)
+game (
+	name "Jet Set Radio (Europe)"
+	region "Europe"
+	serial "AJRP"
+	rom ( name "Jet Set Radio (Europe).gba" size 8388608 crc 716DC010 md5 7506C14AF1C1E6B6E64A3AC393C4004D sha1 4210E8A4225A076C01C39239941E2AFF1C056F71 serial "AJRP" )
 )
 game (
 	name "Jisu F-Zero Weilai Saiche (China)"
@@ -1165,6 +1400,42 @@ game (
 	rom ( name "Kirby - Nightmare in Dream Land (USA) (Virtual Console).gba" size 8388608 crc 1AF07AC8 md5 C702F8DA946F5A50DF244151DD7F9E6A sha1 3D142008D50A64C315FD2D7CBD86BA94DFFA2E12 serial "A7KE" )
 )
 game (
+	name "Konami Krazy Racers (Europe)"
+	region "Europe"
+	serial "AKWP"
+	rom ( name "Konami Krazy Racers (Europe).gba" size 4194304 crc CFEC0650 md5 CE7BB230439440AB28EA9D5D6B19CC01 sha1 90A0035818BA0AB2A0C6EA45DC7EFF2EB7296970 serial "AKWP" )
+)
+game (
+	name "Konami Krazy Racers (Europe) (Virtual Console)"
+	region "Europe"
+	serial "AKWP"
+	rom ( name "Konami Krazy Racers (Europe) (Virtual Console).gba" size 4194304 crc 922D805A md5 B529DF3EEFF903B24A6D6F4F5541EC99 sha1 3D031266129FC1A115E764DCC0A4FB51BC2D5D7F serial "AKWP" )
+)
+game (
+	name "Konami Krazy Racers (USA)"
+	region "USA"
+	serial "AKWE"
+	rom ( name "Konami Krazy Racers (USA).gba" size 4194304 crc C80D4F5C md5 C1D1BB9DA3A5566A34A92DAC25E6BC04 sha1 B64D437582526642A0D7AA83419A1367A10C91A9 serial "AKWE" )
+)
+game (
+	name "Konami Krazy Racers (USA) (Virtual Console)"
+	region "USA"
+	serial "AKWE"
+	rom ( name "Konami Krazy Racers (USA) (Virtual Console).gba" size 4194304 crc 95CCC956 md5 6055DEB1D8E3CF3DF590588A89C24975 sha1 D12E61908CFFCC368F4E54026E37EFD831C9377F serial "AKWE" )
+)
+game (
+	name "Konami Wai Wai Racing Advance (Japan)"
+	region "Japan"
+	serial "AKWJ"
+	rom ( name "Konami Wai Wai Racing Advance (Japan).gba" size 4194304 crc AA039A8A md5 D7010827EC2382C727B9AA565E842ABE sha1 E3549B9B7D7208B88E368E7B7A59E31EEC8B1DA6 serial "AKWJ" )
+)
+game (
+	name "Konami Wai Wai Racing Advance (Japan) (Virtual Console)"
+	region "Japan"
+	serial "AKWJ"
+	rom ( name "Konami Wai Wai Racing Advance (Japan) (Virtual Console).gba" size 4194304 crc F424858F md5 DDCE88B0EE51535FB422BABFFB1B3C6C sha1 29F850EA1A9900446A0E1CE8EF1C2FD85341F242 serial "AKWJ" )
+)
+game (
 	name "Kurukuru Kururin (Europe)"
 	region "Europe"
 	serial "AKRP"
@@ -1217,6 +1488,32 @@ game (
 	rom ( name "Legend of Zelda, The - The Minish Cap (USA).gba" size 16777216 crc ABCEBBB1 md5 A104896DA0047ABE8BEE2A6E3F4C7290 sha1 B4BD50E4131B027C334547B4524E2DBBD4227130 serial "BZME" )
 )
 game (
+	name "Lord of the Rings, The - Futatsu no Tou (Japan)"
+	region "Japan"
+	serial "ALPJ"
+	rom ( name "Lord of the Rings, The - Futatsu no Tou (Japan).gba" size 16777216 crc DC8D4667 md5 19C9594B78D51C9B24F5FB79E463756F sha1 93B4AD2379FCF3354B07D8847A99428D45DD3699 serial "ALPJ" )
+)
+game (
+	name "Lord of the Rings, The - Ou no Kikan (Japan)"
+	region "Japan"
+	serial "BLRJ"
+	rom ( name "Lord of the Rings, The - Ou no Kikan (Japan).gba" size 16777216 crc 465F2753 md5 555821A2C6E7E91A712EACBE92922FF5 sha1 ACA8E3DDCE987EE072B54D06A3C563E3C84F9964 serial "BLRJ" )
+)
+game (
+	name "Lord of the Rings, The - The Return of the King (USA, Europe) (En,Fr,De,Es,It)"
+	region "USA / Europe"
+	language "English / French / German / Spanish / Italian"
+	serial "BLRE"
+	rom ( name "Lord of the Rings, The - The Return of the King (USA, Europe) (En,Fr,De,Es,It).gba" size 16777216 crc 7590EBFA md5 53DCB149B4593FBA9955F842889445B4 sha1 EC3D126D37EA6E2AD7030D8A99CF87C6E46C03FD serial "BLRE" )
+)
+game (
+	name "Lord of the Rings, The - The Two Towers (USA, Europe) (En,Fr,De,Es,It,Nl)"
+	region "USA / Europe"
+	language "English / French / German / Spanish / Italian / Dutch"
+	serial "ALPE"
+	rom ( name "Lord of the Rings, The - The Two Towers (USA, Europe) (En,Fr,De,Es,It,Nl).gba" size 16777216 crc A1E3BF33 md5 E3BEBB876BF45CA598800E3A90D6B2F0 sha1 82B3B4AFB0ED0D3FCA646AA266E0BFC5BFFD49D9 serial "ALPE" )
+)
+game (
 	name "Madagascar (Europe)"
 	region "Europe"
 	serial "BGZP"
@@ -1258,6 +1555,18 @@ game (
 	region "USA"
 	serial "BGZE"
 	rom ( name "Madagascar (USA).gba" size 8388608 crc 7503F71B md5 97AF9C00A5718832B7E5E46F9E434820 sha1 3F1E8C5ECEA68CF812ACFFA4670F0F30266C5952 serial "BGZE" )
+)
+game (
+	name "Made in Wario (Japan)"
+	region "Japan"
+	serial "AZWJ"
+	rom ( name "Made in Wario (Japan).gba" size 8388608 crc 87A0EEA0 md5 A7589564716D173192E290E9C97E040A sha1 1776D55134D373F71404E818B236462AEDFCE9E7 serial "AZWJ" )
+)
+game (
+	name "Made in Wario (Japan) (Virtual Console)"
+	region "Japan"
+	serial "AZWJ"
+	rom ( name "Made in Wario (Japan) (Virtual Console).gba" size 8388608 crc EE98906F md5 03795F6F703D32D889D97548B2ED70AA sha1 B3ABD619AA358873C8E56E0499B526E7DF4BB725 serial "AZWJ" )
 )
 game (
 	name "Mario & Luigi - Superstar Saga (Europe) (En,Fr,De,Es,It)"
@@ -1513,6 +1822,109 @@ game (
 	region "Japan"
 	serial "RZWJ"
 	rom ( name "Mawaru - Made in Wario (Japan).gba" size 16777216 crc E69964F1 md5 D76D992D936C308B7D1BB70AC71A1C37 sha1 A389FA50E2E842B264B980CBE30E980C69D93A5B serial "RZWJ" )
+)
+game (
+	name "Max Payne (USA)"
+	region "USA"
+	serial "BMEE"
+	rom ( name "Max Payne (USA).gba" size 16777216 crc 296E1092 md5 7B79AD84814D56986566F49AB9DE6423 sha1 BC242869661602E918B880850DFCC4EED7B43617 serial "BMEE" )
+)
+game (
+	name "Max Payne Advance (Europe) (En,Fr,De)"
+	region "Europe"
+	language "English / French / German"
+	serial "BMEP"
+	rom ( name "Max Payne Advance (Europe) (En,Fr,De).gba" size 16777216 crc 7D902B62 md5 AA4ACDE4D4147725F74EFBD03A1C65E4 sha1 7007F087A3022BD0D9D9B0D99489096F877794FF serial "BMEP" )
+)
+game (
+	name "Medabots - Metabee (Europe)"
+	region "Europe"
+	serial "A8BP"
+	rom ( name "Medabots - Metabee (Europe).gba" size 8388608 crc 50927F3E md5 94CE0A59F8A6A0EC40B51EF13CFE0AA0 sha1 CD3D674E88F40A0707B150C4293588A659001D29 serial "A8BP" )
+)
+game (
+	name "Medabots - Metabee (Europe) (Virtual Console)"
+	region "Europe"
+	serial "A8BP"
+	rom ( name "Medabots - Metabee (Europe) (Virtual Console).gba" size 8388608 crc 3524F206 md5 5036B4887C2A72FA5632DD4D19621CD3 sha1 5A4D269998829D7E41FDB014FFA11584EA1F8AA6 serial "A8BP" )
+)
+game (
+	name "Medabots - Metabee (Spain)"
+	region "Spain"
+	serial "A8BS"
+	rom ( name "Medabots - Metabee (Spain).gba" size 8388608 crc 7E907EC8 md5 89A8EA77FC2169DD5AA0209E4C485B7C sha1 FEE2D1DB994E1A13FC2BC9943198136192412185 serial "A8BS" )
+)
+game (
+	name "Medabots - Metabee (USA)"
+	region "USA"
+	serial "A8BE"
+	rom ( name "Medabots - Metabee (USA).gba" size 8388608 crc 59F208FC md5 B186A9BA291A156C45640CB3C6B8A710 sha1 CA185B65AB50EF89A10C8DB00D9CD76626B81610 serial "A8BE" )
+)
+game (
+	name "Medabots - Metabee (USA) (Virtual Console)"
+	region "USA"
+	serial "A8BE"
+	rom ( name "Medabots - Metabee (USA) (Virtual Console).gba" size 8388608 crc DFF9A0B1 md5 B107D6671EDC1721663B451836DF0753 sha1 51BBA24C752123598F0B194D9D07A640B3318E12 serial "A8BE" )
+)
+game (
+	name "Medabots - Rokusho (Europe)"
+	region "Europe"
+	serial "A9BP"
+	rom ( name "Medabots - Rokusho (Europe).gba" size 8388608 crc A519FEB5 md5 BB040B4D930C1FC4BE1067B9756A7C44 sha1 FC44B80F3E71EFFC33D8E05A74888CB885C32EB0 serial "A9BP" )
+)
+game (
+	name "Medabots - Rokusho (Europe) (Virtual Console)"
+	region "Europe"
+	serial "A9BP"
+	rom ( name "Medabots - Rokusho (Europe) (Virtual Console).gba" size 8388608 crc E37A0705 md5 67453491BE57A22F8DDFB33C83B56EA9 sha1 E2F74F9E9A0BA2BE1373BA817A3C627FF2D0D8C1 serial "A9BP" )
+)
+game (
+	name "Medabots - Rokusho (Spain)"
+	region "Spain"
+	serial "A9BS"
+	rom ( name "Medabots - Rokusho (Spain).gba" size 8388608 crc 046D86C4 md5 F04E0DBF730276BB548498EFB2CC6DC5 sha1 90FE7F2927C592AABC9B33D0DF00D92046C5CB92 serial "A9BS" )
+)
+game (
+	name "Medabots - Rokusho (USA)"
+	region "USA"
+	serial "A9BE"
+	rom ( name "Medabots - Rokusho (USA).gba" size 8388608 crc E144DED2 md5 3F8A30AA55BF6EB8ED4E7FD9528F61E3 sha1 C4572428EA97B302F699A3B4EBA2A1F0E87C1C9C serial "A9BE" )
+)
+game (
+	name "Medabots - Rokusho (USA) (Virtual Console)"
+	region "USA"
+	serial "A9BE"
+	rom ( name "Medabots - Rokusho (USA) (Virtual Console).gba" size 8388608 crc C90732D5 md5 F7D2A8559099D30D1CBF74D0D3A6415C sha1 8BFB9AC937B3BD83BFF66E222A9D5CB6AA404D8D serial "A9BE" )
+)
+game (
+	name "Medarot Ni Core - Kabuto (Japan)"
+	region "Japan"
+	serial "A5KJ"
+	rom ( name "Medarot Ni Core - Kabuto (Japan).gba" size 8388608 crc 3FCAF2D0 md5 C98531DEF6532B3ED048A5EBC0AB4C3C sha1 CB1E070C2CF9BA7C7CE7C102E69E7815941CA5F1 serial "A5KJ" )
+)
+game (
+	name "Medarot Ni Core - Kabuto (Japan) (Rev 1)"
+	region "Japan"
+	serial "A5KJ"
+	rom ( name "Medarot Ni Core - Kabuto (Japan) (Rev 1).gba" size 8388608 crc 3F15FEAA md5 BC69FB3645301FF9622F3289512614E6 sha1 4A2AA33C2B37DCE3A54CE3077974FA7F0DC26E49 serial "A5KJ" )
+)
+game (
+	name "Medarot Ni Core - Kabuto (Japan) (Rev 1) (Virtual Console)"
+	region "Japan"
+	serial "A5KJ"
+	rom ( name "Medarot Ni Core - Kabuto (Japan) (Rev 1) (Virtual Console).gba" size 8388608 crc F74C1FA3 md5 BA04CCBBD2A60D3F19FA9C938EBEA9B6 sha1 45A588FD0790E03BA7BD2CE0E225041BC1DBC644 serial "A5KJ" )
+)
+game (
+	name "Medarot Ni Core - Kuwagata (Japan)"
+	region "Japan"
+	serial "A5QJ"
+	rom ( name "Medarot Ni Core - Kuwagata (Japan).gba" size 8388608 crc 285FE485 md5 55198B6049BBC81860889039E93B464E sha1 868157B4D047F7F5F2A9C30577D082DC59B763B2 serial "A5QJ" )
+)
+game (
+	name "Medarot Ni Core - Kuwagata (Japan) (Virtual Console)"
+	region "Japan"
+	serial "A5QJ"
+	rom ( name "Medarot Ni Core - Kuwagata (Japan) (Virtual Console).gba" size 8388608 crc 2C613DEF md5 36EFD004FD521BD4A03727347792EBD0 sha1 EDE678D2865F85B15FE624B7B6A65F3D47A4BDA5 serial "A5QJ" )
 )
 game (
 	name "Mega Man - Battle Network (USA)"
@@ -1795,6 +2207,20 @@ game (
 	rom ( name "Mother 3 (Japan) (Virtual Console).gba" size 33554432 crc C704A567 md5 125CDF912A55210D086D73BBD4B40F5B sha1 A9FB9C36DF3B0FB24B266826F5853C56122F9D36 serial "A3UJ" )
 )
 game (
+	name "Moto Racer Advance (Europe) (En,Fr,De,Es,It)"
+	region "Europe"
+	language "English / French / German / Spanish / Italian"
+	serial "A9MP"
+	rom ( name "Moto Racer Advance (Europe) (En,Fr,De,Es,It).gba" size 4194304 crc 8CB19DA0 md5 D3B2AB65C92E18DF21788C4B30128041 sha1 B91BAD8EE04652D71E0610F8D1A5DEAEBD4C1FD0 serial "A9MP" )
+)
+game (
+	name "Moto Racer Advance (USA) (En,Fr,De,Es,It)"
+	region "USA"
+	language "English / French / German / Spanish / Italian"
+	serial "A9ME"
+	rom ( name "Moto Racer Advance (USA) (En,Fr,De,Es,It).gba" size 4194304 crc 2FDBE7A8 md5 77FDFC944C31CCB0270C73E801CC20B0 sha1 351414650E6969C270B1339ADA7B3565CE80374C serial "A9ME" )
+)
+game (
 	name "Muppet Pinball Mayhem (Europe)"
 	region "Europe"
 	serial "AMWP"
@@ -1805,6 +2231,19 @@ game (
 	region "USA"
 	serial "AMWE"
 	rom ( name "Muppet Pinball Mayhem (USA).gba" size 4194304 crc 58575F65 md5 8FEEE07008288E4DF451D639168BF1D0 sha1 CBF381536AB8D8EA02814A77F46DB13CB625C72F serial "AMWE" )
+)
+game (
+	name "Nicktoons Racing (Europe) (En,Fr,De,Es,It)"
+	region "Europe"
+	language "English / French / German / Spanish / Italian"
+	serial "ANQP"
+	rom ( name "Nicktoons Racing (Europe) (En,Fr,De,Es,It).gba" size 4194304 crc BABCCEFD md5 10EAEB09B2A583574FD0C7F416C68F82 sha1 55B145DE1810A4A6A8B5716EF4C9E9333A93E3BA serial "ANQP" )
+)
+game (
+	name "Nicktoons Racing (USA)"
+	region "USA"
+	serial "ANQE"
+	rom ( name "Nicktoons Racing (USA).gba" size 4194304 crc 50AB9BB6 md5 CC25621658169B41ADA436EF99C078E8 sha1 AD53FDC15C3E68A4ADA8F4D902BFD579C6313025 serial "ANQE" )
 )
 game (
 	name "Ninja Cop (Europe)"
@@ -2249,6 +2688,19 @@ game (
 	rom ( name "Pokemon Pinball - Ruby & Sapphire (USA).gba" size 8388608 crc B992A3C0 md5 BA6D0FBFF297B8937D3C8E7F2C25FA0F sha1 9FEC81CE2C5DF589E0371A0BF2F92A5FE8DB730B serial "BPPE" )
 )
 game (
+	name "Racing Gears Advance (Europe) (En,Fr,De,Es,It)"
+	region "Europe"
+	language "English / French / German / Spanish / Italian"
+	serial "BRAP"
+	rom ( name "Racing Gears Advance (Europe) (En,Fr,De,Es,It).gba" size 8388608 crc 49A88E52 md5 072F378E3AE2D271F384B886BE067031 sha1 E5D3ABAA47A3527CF2EC148D724AD9AC8ED6F827 serial "BRAP" )
+)
+game (
+	name "Racing Gears Advance (USA)"
+	region "USA"
+	serial "BRAE"
+	rom ( name "Racing Gears Advance (USA).gba" size 8388608 crc BF648E5C md5 1DAC1484F1D66158B1CFAE3DA7C79AF9 sha1 3F053865F9A687A75927172CD281390B2560201C serial "BRAE" )
+)
+game (
 	name "Rebelstar - Tactical Command (Europe) (En,Fr,De,Es,It)"
 	region "Europe"
 	language "English / French / German / Spanish / Italian"
@@ -2322,6 +2774,25 @@ game (
 	rom ( name "Rockman EXE 6 - Dennoujuu Gregar (Japan) (Virtual Console).gba" size 8388608 crc D0FDBEFB md5 DE2F2CA8F0D03A8A2E14258DAC2581FD sha1 678787C7D7CBEE119EB524211487FB5DCD01426B serial "BR5J" )
 )
 game (
+	name "SEGA Rally Championship (Europe)"
+	region "Europe"
+	serial "AYLP"
+	rom ( name "SEGA Rally Championship (Europe).gba" size 8388608 crc D125A6BB md5 8C40604A9A39F081408CBE3991AC0626 sha1 BFBF823E2979E122B984AC04A9EA7FA996AFAE28 serial "AYLP" )
+)
+game (
+	name "SEGA Rally Championship (Japan) (En)"
+	region "Japan"
+	language "English"
+	serial "AYLJ"
+	rom ( name "SEGA Rally Championship (Japan) (En).gba" size 8388608 crc E57C16F7 md5 BF1D31E4558E574C751E9886DAA5C23D sha1 3F65A322F562D5B2D74A608FDE0D068B90C63B67 serial "AYLJ" )
+)
+game (
+	name "SEGA Rally Championship (USA)"
+	region "USA"
+	serial "AYLE"
+	rom ( name "SEGA Rally Championship (USA).gba" size 8388608 crc 1AE3EB16 md5 F4326BDE4B5E9F53F5FC58CE24D7B137 sha1 5EC86056CCEF168B57BE8E609AADA2B1DA11F733 serial "AYLE" )
+)
+game (
 	name "SK8 - Tony Hawk's Pro Skater 2 (Japan)"
 	region "Japan"
 	serial "ATHJ"
@@ -2339,6 +2810,18 @@ game (
 	rom ( name "Shin Megami Tensei (Japan).gba" size 8388608 crc B857C3C5 md5 25B2D758E9ABC435441414AAB6D43431 sha1 7851F7F061693D664672F47F2D2D714829CF52AC serial "AAUJ" )
 )
 game (
+	name "Shin Megami Tensei Devil Children - Hikari no Sho (Japan)"
+	region "Japan"
+	serial "AL4J"
+	rom ( name "Shin Megami Tensei Devil Children - Hikari no Sho (Japan).gba" size 8388608 crc 5D7EE5AF md5 F69CED586DC3DFB4705B69F42ADE2B06 sha1 9B32F90AE40C33AE3405928DF9AAFC86248DC90B serial "AL4J" )
+)
+game (
+	name "Shin Megami Tensei Devil Children - Yami no Sho (Japan)"
+	region "Japan"
+	serial "AC5J"
+	rom ( name "Shin Megami Tensei Devil Children - Yami no Sho (Japan).gba" size 8388608 crc E0E153B7 md5 8A8DC5DC9BC9A49D35BA263E1BA9F4A7 sha1 236FD0E7C14F5D6DB7FA2083766324341B9E5B39 serial "AC5J" )
+)
+game (
 	name "Shin Megami Tensei II (Japan)"
 	region "Japan"
 	serial "A5TJ"
@@ -2349,6 +2832,25 @@ game (
 	region "Japan"
 	serial "AVSJ"
 	rom ( name "Shinyaku Seiken Densetsu (Japan).gba" size 16777216 crc 31B220E5 md5 B697E95BB90B9DC670CA4872C72BD36C sha1 2970BD5CC070C989B6C0D486263366EE718E7AEA serial "AVSJ" )
+)
+game (
+	name "Slime Morimori Dragon Quest - Shougeki no Shippo Dan (Japan)"
+	region "Japan"
+	serial "A9KJ"
+	rom ( name "Slime Morimori Dragon Quest - Shougeki no Shippo Dan (Japan).gba" size 8388608 crc 1194D33B md5 3608B6CA5D044759903C08C8206F8EE4 sha1 2AED7C064911CD726CBFCCF0131DA69CAA27F48F serial "A9KJ" )
+)
+game (
+	name "Smuggler's Run (Europe) (En,Fr,De,Es,It)"
+	region "Europe"
+	language "English / French / German / Spanish / Italian"
+	serial "ASGP"
+	rom ( name "Smuggler's Run (Europe) (En,Fr,De,Es,It).gba" size 8388608 crc 3AE0AFC8 md5 3FDA0C02E17C83B4B71487B13780816C sha1 E87067719DA93F0D7C8136CDF5717612A6C15034 serial "ASGP" )
+)
+game (
+	name "Smuggler's Run (USA)"
+	region "USA"
+	serial "ASGE"
+	rom ( name "Smuggler's Run (USA).gba" size 8388608 crc 1A6AEA5E md5 E639EF65C3638C0B5927A4D3FC947E3D sha1 A14EFB987BFCF3F547DB2650CD2CC6DCA3ADCF73 serial "ASGE" )
 )
 game (
 	name "Sonic Advance (Europe) (En,Ja,Fr,De,Es)"
@@ -2466,6 +2968,69 @@ game (
 	region "USA / Europe"
 	serial "ASEE"
 	rom ( name "Spider-Man - Mysterio's Menace (USA, Europe).gba" size 8388608 crc 6E135B4D md5 FBDA16CBC7E3F81AA5B90DA955D3E114 sha1 EF80933054D6BE9532D5D35BEE6F715438301755 serial "ASEE" )
+)
+game (
+	name "Spyro - Attack of the Rhynocs (USA)"
+	region "USA"
+	serial "AOWE"
+	rom ( name "Spyro - Attack of the Rhynocs (USA).gba" size 8388608 crc 13F10A1E md5 4A15B07B4DC292E9003C377C55372287 sha1 286FE14E15BC34E3605186876878E655EF43294C serial "AOWE" )
+)
+game (
+	name "Spyro - Season of Ice (Europe) (En,Fr,De,Es,It)"
+	region "Europe"
+	language "English / French / German / Spanish / Italian"
+	serial "ASYP"
+	rom ( name "Spyro - Season of Ice (Europe) (En,Fr,De,Es,It).gba" size 8388608 crc AFD25827 md5 02CA69D4CA90BC8DA7CA48D59BB0035D sha1 854E788E5E1316B7D5CDF6B961D0969E5CD62119 serial "ASYP" )
+)
+game (
+	name "Spyro - Season of Ice (USA)"
+	region "USA"
+	serial "ASYE"
+	rom ( name "Spyro - Season of Ice (USA).gba" size 8388608 crc 2F2389D2 md5 76AAD0726BE3AC24F3C5A7A8E64379D3 sha1 A9768FA99AE74034AB19A45B30004306F1DEFF89 serial "ASYE" )
+)
+game (
+	name "Spyro 2 - Season of Flame (Europe) (En,Fr,De,Es,It)"
+	region "Europe"
+	language "English / French / German / Spanish / Italian"
+	serial "A2SP"
+	rom ( name "Spyro 2 - Season of Flame (Europe) (En,Fr,De,Es,It).gba" size 8388608 crc 104B4CAA md5 B7236BF34D66EAD26BA5B6C1CB16C5F0 sha1 923EDAAF9CF7DBBD3C68CC4FFB171C4E308687AC serial "A2SP" )
+)
+game (
+	name "Spyro 2 - Season of Flame (USA)"
+	region "USA"
+	serial "A2SE"
+	rom ( name "Spyro 2 - Season of Flame (USA).gba" size 8388608 crc 37E120E7 md5 8D9FBF8BDE7941CA97DCBA7757D60E81 sha1 53E77C7E4A895E0652EC2CA2C9B4A590E84ABDCA serial "A2SE" )
+)
+game (
+	name "Spyro Advance (Japan)"
+	region "Japan"
+	serial "A4SJ"
+	rom ( name "Spyro Advance (Japan).gba" size 8388608 crc 42DD5DD9 md5 976A59EB7378EB92ED184969CA428DB2 sha1 B6C54447B0256A6E0CA0B6D3DC6FAAE1C1DF54D7 serial "A4SJ" )
+)
+game (
+	name "Spyro Adventure (Europe) (En,Fr,De,Es,It,Nl)"
+	region "Europe"
+	language "English / French / German / Spanish / Italian / Dutch"
+	serial "AOWP"
+	rom ( name "Spyro Adventure (Europe) (En,Fr,De,Es,It,Nl).gba" size 8388608 crc 1F62D660 md5 36E7D6E276C0E4F56984A2F8491B9364 sha1 0F4AA43D6E0AD5B5007A6114F679EE0FDF77793F serial "AOWP" )
+)
+game (
+	name "Street Fighter Alpha 3 (Europe)"
+	region "Europe"
+	serial "AZUP"
+	rom ( name "Street Fighter Alpha 3 (Europe).gba" size 8388608 crc 93C5CF69 md5 901D68257B8BEDA85240D55725529FE2 sha1 335C216BEC0FF27BCCDADB4E97C623485EA5902A serial "AZUP" )
+)
+game (
+	name "Street Fighter Alpha 3 (USA)"
+	region "USA"
+	serial "AZUE"
+	rom ( name "Street Fighter Alpha 3 (USA).gba" size 8388608 crc 80B707C2 md5 91D5986BCB918E636F17E99EB73B923B sha1 7FD4258BCD2BF639E1EC98B7A7EC7218FCF5859E serial "AZUE" )
+)
+game (
+	name "Street Fighter Zero 3 Upper (Japan)"
+	region "Japan"
+	serial "AZUJ"
+	rom ( name "Street Fighter Zero 3 Upper (Japan).gba" size 8388608 crc 8D5D0EAB md5 929F06F714454B66CEC42585462DB598 sha1 5E8233351ED25A6879F5FF7596B29B45DCA24C12 serial "AZUJ" )
 )
 game (
 	name "Summon Night - Craft Sword Monogatari (Japan)"
@@ -2679,6 +3244,19 @@ game (
 	rom ( name "Super Mario Ball (Japan) (Virtual Console).gba" size 8388608 crc CF9914AE md5 0476E1F73F413B9F5790663817C0082B sha1 0C7F6D50787B93B59FF505B3D16712B60DB63CE7 serial "BMVJ" )
 )
 game (
+	name "Super Monkey Ball Jr. (Europe) (En,Fr,De,Es,It)"
+	region "Europe"
+	language "English / French / German / Spanish / Italian"
+	serial "ALUP"
+	rom ( name "Super Monkey Ball Jr. (Europe) (En,Fr,De,Es,It).gba" size 8388608 crc D75DA09D md5 1E5A3679BB64A87EA2E23774A672CA7D sha1 9C87FCF42A27644AE5BEC273AC3AFC3F672B4F94 serial "ALUP" )
+)
+game (
+	name "Super Monkey Ball Jr. (USA)"
+	region "USA"
+	serial "ALUE"
+	rom ( name "Super Monkey Ball Jr. (USA).gba" size 4194304 crc 0A8031F0 md5 77EDF4F506B3343E15EFE61D64944EBA sha1 0D994A58B7ACDFE9357E5405ACEBE232128B80FE serial "ALUE" )
+)
+game (
 	name "Sword of Mana (Europe) (Es,It)"
 	region "Europe"
 	language "Spanish / Italian"
@@ -2690,6 +3268,18 @@ game (
 	region "USA / Australia"
 	serial "AVSE"
 	rom ( name "Sword of Mana (USA, Australia).gba" size 16777216 crc 7F1EAC75 md5 C7E5D28E7C430454AEFF766961095561 sha1 A7FF0B4482C7C3B19467AF37C3E277321CD9F1CD serial "AVSE" )
+)
+game (
+	name "TG Rally (Europe)"
+	region "Europe"
+	serial "BTGP"
+	rom ( name "TG Rally (Europe).gba" size 4194304 crc BE67D878 md5 5B8EB6080AE3DE50D9734DAACD6B92FE sha1 051FD2B0D38D293583BF76A1DCE7C4FA532F6EC5 serial "BTGP" )
+)
+game (
+	name "TOCA World Touring Cars (Europe)"
+	region "Europe"
+	serial "ATQP"
+	rom ( name "TOCA World Touring Cars (Europe).gba" size 8388608 crc D8125874 md5 BCF9DCACA7C0BAB4D75184D900D27D50 sha1 6E4360B9D123ED9784DB40E7B07E7941D3DF5401 serial "ATQP" )
 )
 game (
 	name "Tactics Ogre - The Knight of Lodis (USA)"
@@ -2704,6 +3294,25 @@ game (
 	rom ( name "Tactics Ogre Gaiden - The Knight of Lodis (Japan).gba" size 8388608 crc 0167A878 md5 FEEC4136348094034B648677EA0B82AB sha1 EC257D645C601E439F1AB34D9B598C0443AEC3DA serial "ATOJ" )
 )
 game (
+	name "Tales of Phantasia (Europe) (En,Fr,De,Es,It)"
+	region "Europe"
+	language "English / French / German / Spanish / Italian"
+	serial "AN8P"
+	rom ( name "Tales of Phantasia (Europe) (En,Fr,De,Es,It).gba" size 16777216 crc FA172A4A md5 C3439DFD940ADEAB78B4F9D13599FD49 sha1 2CC3C21C99C48DC445F499E6CC8AA9B90B2C795B serial "AN8P" )
+)
+game (
+	name "Tales of Phantasia (Japan)"
+	region "Japan"
+	serial "AN8J"
+	rom ( name "Tales of Phantasia (Japan).gba" size 8388608 crc D08819C1 md5 68BDD417DD5BF3D1C88FD0B2A800E17C sha1 77823C36966C2330628CA2F03FCF681A1D3F9AFA serial "AN8J" )
+)
+game (
+	name "Tales of Phantasia (USA, Australia)"
+	region "USA / Australia"
+	serial "AN8E"
+	rom ( name "Tales of Phantasia (USA, Australia).gba" size 8388608 crc 01A0FCA8 md5 70FA9E5D34134D1B46D9ABDB43FEA624 sha1 262E9393119CB1991A27A3DDD5A070AE3C60CEE9 serial "AN8E" )
+)
+game (
 	name "Tim Burton's The Nightmare Before Christmas - The Pumpkin King (Japan)"
 	region "Japan"
 	serial "BNCJ"
@@ -2715,6 +3324,20 @@ game (
 	language "English / French / German / Spanish / Italian"
 	serial "BNCE"
 	rom ( name "Tim Burton's The Nightmare Before Christmas - The Pumpkin King (USA, Europe) (En,Fr,De,Es,It).gba" size 8388608 crc 3C247C14 md5 2DE53BF040953AD79CC8135C37B47AA0 sha1 8E713FA3E3CC5AA8C1836FBA9D81BBF80DE20638 serial "BNCE" )
+)
+game (
+	name "Tom Clancy's Rainbow Six - Rogue Spear (Europe) (En,Fr,De,Es,It)"
+	region "Europe"
+	language "English / French / German / Spanish / Italian"
+	serial "AR6P"
+	rom ( name "Tom Clancy's Rainbow Six - Rogue Spear (Europe) (En,Fr,De,Es,It).gba" size 8388608 crc 6863CE1A md5 E58339B1D1426D9B51AD0B8BAD3E87C3 sha1 092179CD51657A4572FA855EB3E5BC3F46C1D76F serial "AR6P" )
+)
+game (
+	name "Tom Clancy's Rainbow Six - Rogue Spear (USA) (En,Fr,De,Es,It)"
+	region "USA"
+	language "English / French / German / Spanish / Italian"
+	serial "AR6E"
+	rom ( name "Tom Clancy's Rainbow Six - Rogue Spear (USA) (En,Fr,De,Es,It).gba" size 8388608 crc 23575BF2 md5 509E3A1FE6284A75C84315A64BD33F43 sha1 6862D369DAF3709A5DE9458CEB3F8200B78B8160 serial "AR6E" )
 )
 game (
 	name "Tony Hawk's Pro Skater 2 (France)"
@@ -2751,6 +3374,25 @@ game (
 	region "USA / Europe"
 	serial "AT3E"
 	rom ( name "Tony Hawk's Pro Skater 3 (USA, Europe).gba" size 8388608 crc F669A368 md5 36916861E921121015366B7D5EC45F3E sha1 D1D6806AC99A29DD3195491A213BEC9023A3ADB4 serial "AT3E" )
+)
+game (
+	name "Top Gear Rally (Europe) (En,Fr,De,Es,It)"
+	region "Europe"
+	language "English / French / German / Spanish / Italian"
+	serial "BTGX"
+	rom ( name "Top Gear Rally (Europe) (En,Fr,De,Es,It).gba" size 8388608 crc 86AD4007 md5 8D8D61533EE0EBF56AB63ED4BEBF1CCD sha1 5168ED1B2030DF98CD4645A05696E8C5441B5F6F serial "BTGX" )
+)
+game (
+	name "Top Gear Rally (Japan)"
+	region "Japan"
+	serial "AYEJ"
+	rom ( name "Top Gear Rally (Japan).gba" size 4194304 crc C457C5DB md5 2E368F0E94916E946554B8F3ADE01CA5 sha1 B80EC4CDB53DA2297D234F4A9913DF1CDF01A327 serial "AYEJ" )
+)
+game (
+	name "Top Gear Rally (USA)"
+	region "USA"
+	serial "BTGE"
+	rom ( name "Top Gear Rally (USA).gba" size 4194304 crc 4DD90762 md5 53750C05649F7344A5E2FC62C6172C48 sha1 9A6C5D013370E7B3545D5231CFAEE12D0EDC8A7D serial "BTGE" )
 )
 game (
 	name "V-Rally 3 (Europe) (En,Fr,De,Es,It)"
@@ -2803,6 +3445,32 @@ game (
 	rom ( name "WarioWare - Twisted! (USA, Australia).gba" size 16777216 crc CB4E844B md5 89579F4DFE1ED24A7CD16A6A61A72A17 sha1 F0102D0D6F7596FE853D5D0A94682718278E083A serial "RZWE" )
 )
 game (
+	name "WarioWare, Inc. - Mega Microgame$! (USA)"
+	region "USA"
+	serial "AZWE"
+	rom ( name "WarioWare, Inc. - Mega Microgame$! (USA).gba" size 8388608 crc 785D8B8C md5 A2D26DC774CEC9A0B47388A5DD727B03 sha1 3F556448D290FA5406D6ED367FEE16CC02387AD3 serial "AZWE" )
+)
+game (
+	name "WarioWare, Inc. - Mega Microgame$! (USA) (Virtual Console)"
+	region "USA"
+	serial "AZWE"
+	rom ( name "WarioWare, Inc. - Mega Microgame$! (USA) (Virtual Console).gba" size 8388608 crc B0182907 md5 212CD9B15124251D8B08602D607C7865 sha1 C07AEEE46D7368A0914E9E5F0F5B108256C0D867 serial "AZWE" )
+)
+game (
+	name "WarioWare, Inc. - Minigame Mania (Europe) (En,Fr,De,Es,It)"
+	region "Europe"
+	language "English / French / German / Spanish / Italian"
+	serial "AZWP"
+	rom ( name "WarioWare, Inc. - Minigame Mania (Europe) (En,Fr,De,Es,It).gba" size 8388608 crc 500CA178 md5 31C33A781F3A6BD3AF3A4497E6D88C3C sha1 AAD81E722AA88F98913C0354E559F845C4689CCE serial "AZWP" )
+)
+game (
+	name "WarioWare, Inc. - Minigame Mania (Europe) (En,Fr,De,Es,It) (Virtual Console)"
+	region "Europe"
+	language "English / French / German / Spanish / Italian"
+	serial "AZWP"
+	rom ( name "WarioWare, Inc. - Minigame Mania (Europe) (En,Fr,De,Es,It) (Virtual Console).gba" size 8388608 crc 1FE34E43 md5 19183A3438256A96B07026BC9C2265BF sha1 DCA921C60B3686BE6B3A5FEEEC7A4F37A921AEE3 serial "AZWP" )
+)
+game (
 	name "Yu-Gi-Oh! - 7 Trials to Glory - World Championship Tournament 2005 (USA) (En,Ja,Fr,De,Es,It)"
 	region "USA"
 	language "English / Japanese / French / German / Spanish / Italian"
@@ -2810,10 +3478,36 @@ game (
 	rom ( name "Yu-Gi-Oh! - 7 Trials to Glory - World Championship Tournament 2005 (USA) (En,Ja,Fr,De,Es,It).gba" size 16777216 crc 584DB6A6 md5 27F9F0E73752CC2DF3B73BC46048E8A2 sha1 E7A2FB1901A691B3FDD0A39FB574E6DD536B165E serial "BY7E" )
 )
 game (
+	name "Yu-Gi-Oh! - Reshef of Destruction (Europe) (En,Fr,De,Es,It)"
+	region "Europe"
+	language "English / French / German / Spanish / Italian"
+	serial "AY8P"
+	rom ( name "Yu-Gi-Oh! - Reshef of Destruction (Europe) (En,Fr,De,Es,It).gba" size 16777216 crc 460E073F md5 4F71A4E021F4B9319C9D4443DD710666 sha1 1D33877DCC5EC94CC0D68460163208C7EBFB6AD3 serial "AY8P" )
+)
+game (
+	name "Yu-Gi-Oh! - Reshef of Destruction (USA)"
+	region "USA"
+	serial "AY8E"
+	rom ( name "Yu-Gi-Oh! - Reshef of Destruction (USA).gba" size 16777216 crc 09E0C559 md5 C06DECDF51468503434DCB5E7BBDCCA5 sha1 DAD3AA7DD470C9B475236FED2EA867B04AB1B089 serial "AY8E" )
+)
+game (
 	name "Yu-Gi-Oh! - The Eternal Duelist Soul (USA)"
 	region "USA"
 	serial "AY5E"
 	rom ( name "Yu-Gi-Oh! - The Eternal Duelist Soul (USA).gba" size 8388608 crc DFD07A36 md5 EC3F000FFDE5754CB164A05D2D6F9053 sha1 510FBBA212ACA9BAB95EA12F8FD933E62EE34DEA serial "AY5E" )
+)
+game (
+	name "Yu-Gi-Oh! - The Sacred Cards (Europe) (En,Fr,De,Es,It)"
+	region "Europe"
+	language "English / French / German / Spanish / Italian"
+	serial "AY7P"
+	rom ( name "Yu-Gi-Oh! - The Sacred Cards (Europe) (En,Fr,De,Es,It).gba" size 16777216 crc D19DB37C md5 C43587FCA1F7E02F611BAAB02D26716D sha1 9A23AD34F67AC1F1343B7009F11AC95C77B782EF serial "AY7P" )
+)
+game (
+	name "Yu-Gi-Oh! - The Sacred Cards (USA)"
+	region "USA"
+	serial "AY7E"
+	rom ( name "Yu-Gi-Oh! - The Sacred Cards (USA).gba" size 16777216 crc 141FB1CC md5 0A7C58069D5390165482E88A22158BD2 sha1 A06735F9C3D10BE9339657026981AEF77AF34B27 serial "AY7E" )
 )
 game (
 	name "Yu-Gi-Oh! - Ultimate Masters - World Championship Tournament 2006 (USA) (En,Ja,Fr,De,Es,It)"
@@ -2844,10 +3538,42 @@ game (
 	rom ( name "Yu-Gi-Oh! - World Championship Tournament 2004 (USA) (En,Ja,Fr,De,Es,It).gba" size 16777216 crc 69B6F229 md5 8517049CE498D84530C953D6A8B3112E sha1 3A7FCEFFA1405640FE4606E006D272D1AF542F2B serial "BYWE" )
 )
 game (
+	name "Yu-Gi-Oh! - Worldwide Edition - Stairway to the Destined Duel (Europe) (En,Ja,Fr,De,Es,It)"
+	region "Europe"
+	language "English / Japanese / French / German / Spanish / Italian"
+	serial "AYWP"
+	rom ( name "Yu-Gi-Oh! - Worldwide Edition - Stairway to the Destined Duel (Europe) (En,Ja,Fr,De,Es,It).gba" size 16777216 crc ACA5FFC6 md5 15DBDE22EF467C503E09F75B233DA539 sha1 96A490F9152ACFF2D0F6B2486382F1906B3BAEE8 serial "AYWP" )
+)
+game (
+	name "Yu-Gi-Oh! - Worldwide Edition - Stairway to the Destined Duel (USA) (En,Ja,Fr,De,Es,It)"
+	region "USA"
+	language "English / Japanese / French / German / Spanish / Italian"
+	serial "AYWE"
+	rom ( name "Yu-Gi-Oh! - Worldwide Edition - Stairway to the Destined Duel (USA) (En,Ja,Fr,De,Es,It).gba" size 16777216 crc 39B5E771 md5 1E52D66F5F8A7C4F207D80BA4FCCF55E sha1 53D4AE06D1B605F8925C53D6C585478D73FF55C0 serial "AYWE" )
+)
+game (
 	name "Yu-Gi-Oh! Duel Monsters 5 Expert 1 (Japan)"
 	region "Japan"
 	serial "AY5J"
 	rom ( name "Yu-Gi-Oh! Duel Monsters 5 Expert 1 (Japan).gba" size 8388608 crc F3041E7E md5 31DD0E7EFD461E004CFA6BAD8E7B0E57 sha1 DC25F733CEE913AFDF187EC03DF30909FE28B03C serial "AY5J" )
+)
+game (
+	name "Yu-Gi-Oh! Duel Monsters 6 Expert 2 (Japan)"
+	region "Japan"
+	serial "AY6J"
+	rom ( name "Yu-Gi-Oh! Duel Monsters 6 Expert 2 (Japan).gba" size 16777216 crc A7054D60 md5 2820981C97087B1181FC44E722C64DC3 sha1 E5EE6FB7A6A4EB0E33197549FD30F8FE402B595F serial "AY6J" )
+)
+game (
+	name "Yu-Gi-Oh! Duel Monsters 7 - Kettou Toshi Densetsu (Japan)"
+	region "Japan"
+	serial "AY7J"
+	rom ( name "Yu-Gi-Oh! Duel Monsters 7 - Kettou Toshi Densetsu (Japan).gba" size 16777216 crc B9BE9B91 md5 38BE3F2FF554732E3B84003ABE79E2BF sha1 C28F5C0103E3D0E5919C2023044199409375E0CD serial "AY7J" )
+)
+game (
+	name "Yu-Gi-Oh! Duel Monsters 8 - Hametsu no Daijashin (Japan)"
+	region "Japan"
+	serial "AY8J"
+	rom ( name "Yu-Gi-Oh! Duel Monsters 8 - Hametsu no Daijashin (Japan).gba" size 16777216 crc 681DAF1F md5 1AF27A924734E9F9E30569633204269C sha1 0C1D5CC4989BC9B5BECC8C1ED962F6CAA55AF342 serial "AY8J" )
 )
 game (
 	name "Yu-Gi-Oh! Duel Monsters Expert 3 (Japan) (En,Ja,Fr,De,Es,It)"
@@ -2857,11 +3583,43 @@ game (
 	rom ( name "Yu-Gi-Oh! Duel Monsters Expert 3 (Japan) (En,Ja,Fr,De,Es,It).gba" size 16777216 crc 7AB1EC04 md5 AC0311B3923D45B89A2DB746280C7915 sha1 1E321DF0DDF6DADE3622624BBC4A1164D5CB8ADD serial "BY3J" )
 )
 game (
+	name "Yu-Gi-Oh! Duel Monsters GX - Mezase Duel King! (Japan)"
+	region "Japan"
+	serial "BYGJ"
+	rom ( name "Yu-Gi-Oh! Duel Monsters GX - Mezase Duel King! (Japan).gba" size 33554432 crc F4295DA8 md5 A44251198E1C9087C40262C34531A5A3 sha1 ED6D8A33599EF5BFC27B54830116316ACC811018 serial "BYGJ" )
+)
+game (
+	name "Yu-Gi-Oh! Duel Monsters International - Worldwide Edition (Japan) (En,Ja,Fr,De,Es,It)"
+	region "Japan"
+	language "English / Japanese / French / German / Spanish / Italian"
+	serial "AYWJ"
+	rom ( name "Yu-Gi-Oh! Duel Monsters International - Worldwide Edition (Japan) (En,Ja,Fr,De,Es,It).gba" size 16777216 crc 98507497 md5 9A8ABBB9E95AD1EAD235E3ADE9B7B429 sha1 A6EDDD916EFF82FA7841366BAC1932B88201E548 serial "AYWJ" )
+)
+game (
+	name "Yu-Gi-Oh! Duel Monsters International - Worldwide Edition (Japan) (En,Ja,Fr,De,Es,It) (Rev 1)"
+	region "Japan"
+	language "English / Japanese / French / German / Spanish / Italian"
+	serial "AYWJ"
+	rom ( name "Yu-Gi-Oh! Duel Monsters International - Worldwide Edition (Japan) (En,Ja,Fr,De,Es,It) (Rev 1).gba" size 16777216 crc 1BECF9D3 md5 9BC1EE3D43963364AD25E687EC867D26 sha1 E16DD5848BCBAFFDC60D5D5548D60F4311F4615C serial "AYWJ" )
+)
+game (
 	name "Yu-Gi-Oh! Duel Monsters International 2 (Japan) (En,Ja)"
 	region "Japan"
 	language "English / Japanese"
 	serial "BYIJ"
 	rom ( name "Yu-Gi-Oh! Duel Monsters International 2 (Japan) (En,Ja).gba" size 16777216 crc 6DCFB879 md5 026FBEE1949B8508F7EF3F9F92CB1F74 sha1 4E9C134910D43F245AFD648B633A12DFFF2120B6 serial "BYIJ" )
+)
+game (
+	name "Yu-Gi-Oh! GX - Duel Academy (Europe)"
+	region "Europe"
+	serial "BYGP"
+	rom ( name "Yu-Gi-Oh! GX - Duel Academy (Europe).gba" size 33554432 crc 3FB2ABDA md5 E1CC21EBF4C3BE179738EBBF44F25308 sha1 DEB55081C6A567337943D1DDDEC29B1E6968BCCC serial "BYGP" )
+)
+game (
+	name "Yu-Gi-Oh! GX - Duel Academy (USA)"
+	region "USA"
+	serial "BYGE"
+	rom ( name "Yu-Gi-Oh! GX - Duel Academy (USA).gba" size 33554432 crc 3B8A00FE md5 F62C47CBE08E1E3BCFCF9F1B84841A76 sha1 57D6BB789833B62B360072902982D5F1011B3640 serial "BYGE" )
 )
 game (
 	name "Zelda no Densetsu - Fushigi no Boushi (Japan)"

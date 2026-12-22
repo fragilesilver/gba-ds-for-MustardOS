@@ -43,7 +43,8 @@ extern const char* const holdNames[HOLD_COUNT]; /* rewind_button, fast_forward_b
 enum { CL_PIXELATED, CL_FULL, CL_OFF };
 
 typedef struct Config {
-	char layout[16];   /* auto | span-h | span-v | dual | single | focus (one display: the game's part and the second screen's) */
+	char layout[16];   /* auto | span-h | span-v | dual | single (this fork's pixel-perfect split is single_layout = focus) */
+	bool oneScreen;    /* Settings > Screens > Layout: One screen: layout single from the next start, whatever the command line or gba-ds.cfg say (issue #159; main.c) */
 	bool swap;         /* map on the first (left/top) screen instead of the second */
 	char scale[16];    /* game: integer | fit | stretch */
 	char mapScale[16]; /* map:  integer | fit | stretch */
@@ -87,6 +88,7 @@ typedef struct Config {
 	char hotkeyStates[8]; /* hotkey_states: quick | slot: what the save / load state hotkeys use */
 	bool controlsCard; /* controls_card: the card of the controls at the next game's start */
 	char homeName[16]; /* home_name: what the HOME button is called on the controls card (muOS: Menu) */
+	bool ffRewindSigns; /* the rewind / fast-forward sign while either runs (ff_rewind_signs); on */
 	bool ffMute;       /* no sound while fast-forwarding (ff_mute, issue #109); on */
 	bool matchDisplay; /* run at the display's refresh rate (if close to the GBA's) instead of 59.73 Hz */
 	bool hudLayers;     /* hud_layers: the HUD's second screen is a backdrop with its pieces put on it by the GPU (the 3DS's default) */
@@ -145,7 +147,7 @@ typedef struct Config {
 	int customLogos;      /* the player's own and scraped logos (GEN-11): CL_PIXELATED, CL_FULL or CL_OFF */
 	char dataDir[512]; /* data_dir: GBA DS's data folder (states/, cheats/...); default: the app's folder (paths.c data_dir_setup) */
 	char touchScreen[16]; /* first | second: which screen has the touch panel */
-	char topScreen[16];   /* Android: auto | app | second: which display is the top screen */
+	char topScreen[16];   /* Android and Linux with two windows: auto | app | second: which display is the top screen */
 	char screenMatch[8];  /* keep | aspect | size: the wider screen's picture area (ui.c ui_layout_pictures) */
 	char singleLayout[8]; /* off | auto | side | stacked: with one display, both screens on it (issue #84; ui.c layout_screens) */
 	char singleSize[8];   /* equal | medium | small: the second screen's share of it (50 / 40 / 30 %) */

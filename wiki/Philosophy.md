@@ -59,7 +59,7 @@ What this means in practice:
 
 - **Touch belongs to GBA DS.** Tapping opens the pause menu and swiping up brings up the quick bar; the game list, settings, the pause menu, the cheats list and the quick bar (with its Controls picker, in the games that have one) are all touch controls for GBA DS itself.
 - **Nothing on the second screen needs a tap.** Everything the game puts there is to look at. The one thing on it you can tap is the optional toggle button (rule 6), which belongs to GBA DS like the bezel, never reaches the game, and has a hotkey that does the same. Choosing a unit by tapping it, tapping a map to move there, or any other touch input sent to the game is out of scope, however natural it might feel on a DS.
-- **Buttons give the game a GBA's buttons.** Which face button gives GBA A, B, L or R is yours to choose, game by game (Buttons, in the pause menu's Extras). Beyond that, layouts are limited to ones players already know (rule 6).
+- **Buttons give the game a GBA's buttons.** Which face button gives GBA A, B, L or R is yours to choose, game by game (the button rows in the pause menu's Controls tab). Beyond that, layouts are limited to ones players already know (rule 6).
 
 ## 6. Rules are written to be broken.
 
@@ -82,7 +82,9 @@ What this means in practice:
   - River City Ransom EX's Status screen on a plain blue background (one of the game's own pause colours) instead of the tinted street behind it;
   - Game Boy and Game Boy Color games on one screen with the other idle (a real GBA played those cartridges too), with the option of showing the Game Boy's own 160×144 picture as the whole screen instead of centred in the GBA's frame ([[Game Boy games]]);
   - Pokémon Mystery Dungeon: Red Rescue Team's SELECT kept from the game on a dungeon's field, where all it does is hide the field to show the floor map the second screen already shows (with two screens only), and its status line centred on the second screen;
+  - in Game Boy games whose cartridge tilts (Kirby Tilt 'n' Tumble), a drag on the touchscreen that tilts it like the left stick, since tilting is the game's only control;
   - WarioWare: Twisted!'s Touch mode, where the touchscreen is a dial that stands in for the cartridge's gyro (the game plays by turning the console) and the second screen shows the game's menu wheel turning with it, with buttons of GBA DS's own;
+  - WarioWare, Inc.'s in-betweens: the stage's scene on the second screen, live, with its call-outs on the game screen over the microgame frame (the game's own, held, since the game draws the scene there) and the game's zooms left out; the faces that react after a microgame on both screens while they react; each stage's arrival sliding across the seam from the game screen to the second; the scene going on moving under a microgame, replayed from the in-between's last moments; and in Dr. Crygor's stage the frame kept in its microgame's colours and white line where the game fades it all into the toilet's cyan;
   - Dragon Ball Z: The Legacy of Goku's logo, whose Z is drawn again in the game's own colours where the title screen paints Goku's hair over it;
   - Dragon Ball Z: Buu's Fury's logo, each letter's black outline closed where the title screen leaves a gap;
   - Pinball Tycoon's logo, its ball painted over from its own shading where the title screen puts PRESS START on it and where its shadow fades to black;
@@ -97,16 +99,39 @@ What this means in practice:
   - Mega Man Battle Network 6's maps of the net, as the fourth game's, with MegaMan's head marking where he is; and its START menu's money box split in two, its ZENNY and BUGFRAGS parts side by side under the status screen, each closed with the box's own edges;
   - Car Battler Joe's battle radar, the game's own corner radar taken off the game screen and drawn twice as big on the second, under its HP and SP meters;
   - Grand Theft Auto Advance's minimap, the game's own corner map taken off the game screen and drawn twice as big on the second, with the rest of its HUD at the bottom right;
+  - Max Payne's HUD in play, along the bottom of the second screen twice as big, with the game's logo in the top left corner;
   - Grand Theft Auto Advance's Faster CPU setting (off unless you turn it on), its CPU at one and a half times a GBA's, because on a GBA the game can't reach the speed it was written for: it runs smoother and its clock keeps real time;
   - Car Battler Joe's money box kept above the Player status window on the second screen even while the START menu shows it on the game screen;
   - James Bond 007: Everything or Nothing's objectives kept on the second screen under its HUD while the game is paused, even with the game's own Objectives page open on the game screen;
   - Kurukuru Kururin's levels: the HUD on the second screen over one block of the level's own scenery laid evenly across it, standing still and dimmed rather than black (the game's own tiles and colours, each world's own block, Star Land's twinkling sparkles held at one set of their colours; Training's plain backdrop colour), fading in from the idle logo as the level opens and back as it ends; and its logo at three-quarter size, idle too, so it sits between the HUD's pieces;
+  - GT Advance Championship Racing's race HUD on the second screen over the course's own sky and scenery, dimmed, with its course map drawn twice as big;
   - Baldur's Gate: Dark Alliance's maps, made from the game's own screens by a copy of the game, and the red X from its quick slots marking where you are;
+  - GT Advance 2: Rally Racing's stage HUD on the second screen over the stage's own scenery, dimmed, with its stage gauge drawn twice as big;
   - Godzilla: Domination!'s whole arena in a battle, made from the game's own screens by a copy of the game, shrunk to fit between the health bars, with the 1P to 4P tags from its battle results marking where each monster is;
+  - Konami Krazy Racers' race HUD on the second screen over the course's own sky and scenery, dimmed, with its course map drawn twice as big (1.5x on the tallest maps);
+  - Spyro: Season of Ice's maps of its places, made from the game's own screens by a copy of the game, and the head from its lives counter marking where Spyro is;
+  - Spyro 2: Season of Flame's maps of its areas, made the same way, and the head from its lives counter marking where Spyro is;
+  - Spyro: Attack of the Rhynocs' maps of its places, made the same way, and the icon of the breath Spyro has selected, from its pause screen, marking where he is;
   - Boktai's clock and sunrise and sunset times, three lines of the game's own from its ITEM page, kept on the Map at the top (on both screens when that page is open on the game screen), with the Map's title bar left out;
+  - Banjo-Pilot's lap and course map on the second screen over the course's own sky and scenery, dimmed, the map drawn twice as big;
+  - TOCA World Touring Cars' race HUD on the second screen over the track's own scenery, dimmed, with its rev dial and course map swapped between the bottom corners and the map drawn twice as big;
   - Shin Megami Tensei's and Shin Megami Tensei II's automap taller than the game's window, made from the game's own scrolling and drawn over its own grid, which is continued above and below it to fill the second screen.
+  - Cartoon Network Speedway's race HUD on the second screen over the course's own scenery, dimmed, with its course map drawn twice as big, and its main menu's logo drawn twice its size;
+  - Top Gear Rally's race HUD on the second screen over the stage's own sky and hills, dimmed, with its clock moved to the top-right corner and its map dial drawn twice as big;
   - Breath of Fire's and Breath of Fire II's party overview kept on the second screen through a battle, taken from before it, though the battle's own boxes on the game screen have the live numbers.
+  - Digimon Racing's LAP and course map on the second screen over the course's own scenery, dimmed, the map drawn twice as big;
+  - Smuggler's Run's mission HUD on the second screen, at its own size and place, over the mission's own scenery, dimmed;
   - Custom Robo GX's arena map in a battle, the game's own Holosseum info screen taken before it, with the YOU and ENEMY lettering from the battle's own HP bars moved to where each robo is, though the map has no markers of its own.
+  - Nicktoons Racing's race HUD on the second screen over the course's own sky and scenery, dimmed, with its course map drawn twice as big;
+  - Moto Racer Advance's whole race HUD on the second screen over the course's own sky, dimmed, with its nitro meter, lap counter and speedometer drawn twice as big;
+  - Racing Gears Advance's whole race HUD on the second screen as the game draws it, its place and speed too, with its course map drawn twice as big;
+  - DemiKids' logo cut out of its title picture with the DemiKids lettering moved down onto the version's sphere, just above the version's name;
+  - SEGA Rally Championship's whole race HUD on the second screen over the stage's own scenery, dimmed, with its rev dial (moved to the bottom-right corner), gear and speed drawn twice as big;
+  - Gunstar Super Heroes' HUD on the second screen over the pause screen's own blue, its bars painted out, with the logo in the blue, made smaller if it doesn't fit there, and a black bar in its place on the game screen, over what the game leaves there;
+  - Super Monkey Ball Jr.'s top HUD (score, lives, timer, bananas) on the second screen in play, over the floor's own preview, dimmed, with a Bonus floor's BONUS FLOOR moved above the preview's floor number;
+  - Tales of Phantasia's little world map, the game's own corner map taken off the game screen and drawn 2½ times as big on the second screen, whether the player has it up or not;
+  - Street Fighter Alpha 3's VS screen in a fight: the one the game shows before it, kept behind the health bars and the -ism gauges for the fight (its VERSUS lettering and -ism names left out), where the HUD's own small portraits and names already say who's fighting.
+  - Crash Bandicoot Purple's HUD in a column on the second screen, its pieces drawn twice as big, over the area's own scenery as it first appeared, without its sprites, dimmed;
   - widescreen patches: for a game that has one, the game screen shown wider (16:9, 16:10) or taller (4:3) to fit your screen's shape, the margins drawn from the game's own graphics past its screen's edges (the patch makes the game draw them properly). It's off unless you switch the patch on, game by game, and the second screen stays a 240×160 GBA screen;
   - an optional toggle (off by default) that turns a second screen's pages, or swaps its view (the map or the party screen), by hand: a hotkey, and a small partly see-through button in the console's own look, that goes dim when there's nothing to turn and isn't there in games with nothing to turn. It fades the picture to black only while the game is finding the next one, so you can see it working. It touches nothing in the game, and with it off every game shows what it always did.
 - **Optional where it can be.** Where an exception changes how the game plays or looks, there's a way back to the original: GBA is the default control layout, and `pinball_live = 0` turns off the pinball games' tall view, Mario Power Tennis's and DK: King of Swing's.

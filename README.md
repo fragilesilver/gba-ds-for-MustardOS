@@ -63,7 +63,7 @@ The idea here is "what if the Game Boy Advance had a second screen" -- part of w
 
 <sub>Stacked screens, pixel-perfect scaling, LCD grid on.</sub>
 
-GBA DS supports 108 games, with their regional releases and some romhacks of them: see [Supported games](https://github.com/kyannon/gba-ds/wiki/Supported-games) in the wiki for the list and what each one shows on the second screen. Any other GBA game also runs; it just plays on one screen. So do Game Boy and Game Boy Color games (see [Game Boy games](https://github.com/kyannon/gba-ds/wiki/Game-Boy-games)). Romhacks and other patches (`.ips`, `.ups`, `.bps`, `.xdelta`) can be switched on for each game in the pause menu (Extras → Patches).
+GBA DS supports 148 games, with their regional releases and some romhacks of them: see [Supported games](https://github.com/kyannon/gba-ds/wiki/Supported-games) in the wiki for the list and what each one shows on the second screen. Any other GBA game also runs; it just plays on one screen. So do Game Boy and Game Boy Color games (see [Game Boy games](https://github.com/kyannon/gba-ds/wiki/Game-Boy-games)). Romhacks and other patches (`.ips`, `.ups`, `.bps`, `.xdelta`) can be switched on for each game in the pause menu (Game → Patches).
 
 **Documentation is in the [wiki](https://github.com/kyannon/gba-ds/wiki):** [Playing](https://github.com/kyannon/gba-ds/wiki/Playing) · [Supported games](https://github.com/kyannon/gba-ds/wiki/Supported-games) · [Game Boy games](https://github.com/kyannon/gba-ds/wiki/Game-Boy-games) · [Overlays](https://github.com/kyannon/gba-ds/wiki/Overlays) · [Settings](https://github.com/kyannon/gba-ds/wiki/Settings) · [Troubleshooting](https://github.com/kyannon/gba-ds/wiki/Troubleshooting) · [Adding second-screen compatibility for a game](https://github.com/kyannon/gba-ds/wiki/Adding-second-screen-compatibility-for-a-game) · [Philosophy](https://github.com/kyannon/gba-ds/wiki/Philosophy)
 
@@ -94,6 +94,8 @@ Download the latest release from the [Releases page](https://github.com/kyannon/
 - **[Stock Linux OS](https://github.com/kyannon/gba-ds/wiki/Install-on-Stock-Linux-OS)** (the RG DS Plus's own system, experimental): the same zip, unzipped into the card's `Ports` folder; games in `Roms/GBA`.
 - **[muOS](wiki/Install-on-muOS.md)** (MustardOS 2606 Andromeda and 2612 Supernova, single-screen handhelds, experimental): **GBA DS External Core**. Copy `gba-ds-external-core-v…+muos.muxapp` to the `ARCHIVE` folder at the root of the SD card, install it with the Archive Manager, open Applications → GBA DS once, then assign **GBA DS - External Core** to your GBA folder in Core Assignment. The one screen is split: the game at pixel-perfect 2x (on 640x480) with the second screen under it.
 - **[Android](https://github.com/kyannon/gba-ds/wiki/Install-on-Android)** (GammaOS): install `gba-ds-v…-android.apk`, allow All files access, and put your ROMs in `ROMs/gba`. To start games from GammaOS, Daijisho, ES-DE or another frontend, see [Launching from Android frontends](https://github.com/kyannon/gba-ds/wiki/Launching-from-Android-frontends).
+- **[New Nintendo 3DS](https://github.com/kyannon/gba-ds/wiki/Install-on-Nintendo-3DS)** (and New 2DS XL, experimental): `gba-ds-3ds-v….3dsx` for the Homebrew Launcher or `gba-ds-3ds-v….cia` for the HOME Menu; the game on the top screen, its map or logo on the bottom one.
+- **[RetroArch](https://github.com/kyannon/gba-ds/wiki/RetroArch-core)**: the `gba_ds_libretro-v…` zip for your platform (Linux aarch64 or x86_64, Android arm64) adds GBA DS as a core, its second screen in RetroArch's own views.
 - **[In your web browser](https://kyannon.github.io/gba-ds/)** (beta): choose a GBA game and play it with its second screen on a computer, a tablet or a phone, with nothing to install. Your games and saves stay on your device.
 
 ## Building
@@ -167,9 +169,9 @@ GBA DS includes no games, BIOS files or other copyrighted game data. Use your ow
 
 GBA DS is free software: you can redistribute it and/or modify it under the terms of the [GNU General Public License](LICENSE), version 3, as published by the Free Software Foundation. It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the [GNU General Public License](LICENSE) for more details.
 
-The parts of GBA DS made by others keep their own licences, all compatible with the GPL:
-
 What GBA DS sends over the network and keeps, and everything it is built from: the wiki's [Privacy](https://github.com/kyannon/gba-ds/wiki/Privacy) and [Licenses](https://github.com/kyannon/gba-ds/wiki/Licenses) pages (`wiki/Privacy.md`, `wiki/Licenses.md`).
+
+The parts of GBA DS made by others keep their own licences, all compatible with the GPL; the main ones:
 
 GBA DS statically links libmgba, which is © Jeffrey Pfau and licensed under MPL-2.0. The mGBA source is at <https://github.com/mgba-emu/mgba> (pinned commit in `scripts/mgba-options.sh`).
 

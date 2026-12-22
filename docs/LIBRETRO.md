@@ -209,7 +209,10 @@ calls are second.h's first section. On the thread that makes them, in this order
 at once; the module's calls are `second_jump()` (the copies start again from the
 new moment), then `second_state_loaded(block, n)` (GBA DS's own block from the
 state, or NULL: it takes the malloc'd block over and puts it back at the next
-`second_frame_start()`). When they come depends on the load:
+`second_frame_start()`). A `second_jump()` with no `second_state_loaded()` after
+it before the next `second_step()` is taken as the app's own rewind; a frontend's
+rewind goes through `retro_unserialize`, so it counts as a load. When they come
+depends on the load:
 
 - Before the first `retro_run` (a state the frontend loads at the start): at
   once, with no `second_new_subject()`: the app's startup state isn't a new
@@ -304,6 +307,10 @@ What `second_shown(&dim)` returns, and what to show:
 255 over it (the last map kept while the game has none, A Link to the Past
 indoors). A picture smaller than 240 x 160 is centred, on black.
 
+The game screen is the game's picture (`emu_fb`), but while `hud.gameShown`
+isn't NULL (set by the last `second_step`) it is that picture instead, 240 x 160:
+a stage's arrival in WarioWare, Inc. moving across the seam (`hud.slide`).
+
 The idle picture comes from `second_idle_picture(&px, &w, &h, &sub)` (malloc'd,
 the core's to free), asked for after `second_open` and after each
 `second_logo_changed`: `IDLE_PIC` gives it (240 x 160 with `sub` 1: the logo
@@ -335,6 +342,7 @@ read "each frame" takes effect at once.
 | `captureDuty` | `capture_duty` | 0 (off) | 0, or N | each frame | A periodic capture waits N times as long as the last one took, so one runs at most 1/N of the time (a room change still asks at once). The 3DS port's speed work. | No: off unless set in gba-ds.cfg |
 | `swap` | `swap` | 0 | 0 game on top, 1 game below | each frame | In the two-screen pinball view, which half of the table goes on the second screen. Where the screens go is the core's own layout; this only has to agree with it. | Yes, as the core's screen order ("Screens") |
 | `tallLive` | `pinball_live` | 1 (on) | 0 off, 1 on | at open | The live two-screen views: Pokémon Pinball's and Sonic Pinball Party's table over both screens, DK: King of Swing's level above the game. Off: those games play on one screen with the logo on the other (for slower devices: the views run extra copies of the game). While a view is up (twins.h's `tallLive`, not this field), the game's half shows `tallTop` (`swap` 0) or `tallBot` (`swap` 1), not `emu.fb`: the module sends only the other half (`presentGba`), so a core shows the views only by drawing those. | Yes ("Pinball two-screen view"), applied at the next game start; 0 in a core that draws only `emu.fb` in the game's half |
+| `gbSize` | `gb_size` | `gba` | `gba` the GBA's frame, `native` the Game Boy's screen | at open | A Game Boy game's other screen from a copy (GB-18, profile `gbTwin`) runs only with `gba`: both screens then show the GBA frame. With `native` (or the Super Game Boy border) the game plays on one screen. | No: leave it at `gba` (a core draws the GBA frame) |
 | `cpuBoost` | `cpu_boost` | 0 (off) | 0 off, 1 on | at open, and again when `second_cpu_speed_apply()` is called | A faster CPU for the games whose profile has one (`cpuSpeed`: Grand Theft Auto Advance, 150%), so a game that ran slowly on a GBA runs as written. Needs mGBA with `third_party/mgba-patches/cpu-speed.patch`; without it nothing changes. After changing it while a game runs, call `second_cpu_speed_apply()`. | Yes ("Faster CPU", per game, greyed out in other games), at once |
 | `toggle` | `toggle` | 0 (off) | 0 off, 1 on | each frame | The contextual toggle: the player turns the second screen's pages or view by hand. The core calls `toggle_press()` for its button (the app's is HOME + A, or a button on the screen). | Yes ("Contextual toggle"), with a button for `toggle_press()` |
 | `autoRotate` | `auto_rotate` | 1 (on) | 0 off, 1 on | each frame | With the toggle on: timed pages keep turning by themselves. Off: a page stays until the player presses. | Yes ("Auto-rotate"), only meaningful with the toggle on |
@@ -475,12 +483,14 @@ a file the core manages, as the app does.)
 The bytes are a GBA DS state file's, in memory: mGBA's own format (as
 RetroArch's mGBA core writes, so states go both ways between the two cores),
 with GBA DS's block (the second screen as it was: the map's pictures, the screen
-copy, the HUD's held pieces) inside it as mGBA's extra data, which other
-emulators skip.
+copy, the HUD's held pieces, the HUD picture of a pause) inside it as mGBA's
+extra data, which other emulators skip.
 
 - `retro_serialize_size`: one size for the whole game,
   `emu_state_max_size(&emu, second_state_max_size())` (the most a state can take
-  with the largest block: the block holds the map's pictures, up to 16 frames).
+  with the largest block: the block holds the map's pictures, up to 16 frames,
+  and the HUD picture of a pause, section `HUDP`, 153,608 bytes: `hud.statePic`,
+  Nicktoons Racing; it is in every game's size, and older builds skip it).
   Run-ahead and netplay measure it once and pass that length to every later
   `retro_serialize` and `retro_unserialize`, so it must not change.
 - `retro_serialize`: `second_state_save(&n)` (or a copy of a load's block the
@@ -580,7 +590,7 @@ them.
 **The size** is the one fixed size (States, above), so that all of these can
 pass it: `emu_state_max_size(&emu, second_state_max_size())` and the header's
 20 bytes, measured once the game has its battery save (a state holds it), and
-the same until the game is unloaded: about 3.5 MB for a GBA game, most of it
+the same until the game is unloaded: about 3.6 MB for a GBA game, most of it
 room for the map's frames (the map and a still never come together: the larger
 counts), and netplay keeps a buffer of it for every frame it can roll back. A
 state the core makes is padded with zeros to it (the game alone is far

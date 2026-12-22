@@ -49,7 +49,8 @@ typedef struct {
 /* A piece of a split-off HUD moved on the way to the screen: what's inside
  * the box (inclusive, HUD pixels), measured each frame, is placed by its
  * left edge / centre / right edge at x ('L' 'C' 'R'; 0 stays) and its top /
- * middle / bottom at y ('T' 'M' 'B'; 0 stays), on the second screen or, with
+ * middle / bottom at y ('T' 'M' 'B'; 0 stays; 'F': moved down by y rows
+ * whatever is lit, the same every frame), on the second screen or, with
  * toGame, back onto the game picture. */
 typedef struct {
 	int x0, y0, x1, y1;
@@ -109,7 +110,34 @@ typedef struct {
 	 * Dungeon's black left edge back onto the game screen, its status
 	 * line centred) */
 	bool always;
+	/* The piece drawn this many second-screen pixels to each of its own (0 or 1: its own size; 2: twice
+	 * as big), placed by how / vhow as it is then (its right edge at x for 'R'); on the second screen
+	 * only, not with toGame (Max Payne's HUD, MP-3: an exception) */
+	int scale;
+	/* With toGame: a copy, not a move. Its box's pixels are laid on the game picture at the new place (how / vhow) and
+	 * stay where they are too. It owns nothing, so list it after the moves that own its box (Digimon Racing: a bit of
+	 * the frame's own plain edge over a notch the game cuts in it, by its LAP pipe) */
+	bool copy;
 } HudMove;
+
+/* While it's on, the BG layers in bgMask (the lowest with nothing drawn inside `empty`, and those above it), taken
+ * while `take` matches, wherever the game screen draws nothing, black till taken (emu_hud_game_backdrop) (WarioWare,
+ * Inc.: the microgames' frame behind the call-outs, which the game draws only towards an in-between's end) */
+typedef struct {
+	MemProbe take[3];
+	unsigned bgMask;
+	struct { int x0, y0, x1, y1; } empty, liftTo;
+	/* game screen sprites like `which`, centred in liftTo, as big as fits (`scale` at most) */
+	struct { SpriteRule which; int scale; } lift[5];
+	/* and, while a box's `when` probes match and a sprite like one of its `with` shows (if any), that box of the
+	 * second screen's picture (pixels with under `minColour` channel spread left out), `scale` times as big, centred
+	 * in liftTo; the first that matches, not while a lift sprite is up (WarioWare, Inc.: the reacting faces) */
+	struct { int x0, y0, x1, y1, scale, minColour; MemProbe when[4]; SpriteRule with[2]; } hudBox[4];
+	/* while `when` matches: instead, the lowest layer's own tiles (on or not), bank 0 in the colours at
+	 * `pal`, blending over `frames` as they change, and kept so through the game's fades to `fade`
+	 * (WarioWare, Inc.: Dr. Crygor's frame, which the game fades all into its in-between's cyan) */
+	struct { MemProbe when[2]; uint32_t pal; int frames; uint16_t fade; } tint;
+} HudGameBack;
 
 /* Bytes written into the ROM when the game starts, if the ROM holds `orig`
  * there (NULL: the ROM's 0xFF padding), so another revision is left alone. */
@@ -128,6 +156,8 @@ typedef struct {
 	int lowFrom; unsigned lowLayers; /* with layers: from this row down, only these layers (0: no change) */
 	bool pressStart, blackIsClear;
 	bool lightEdgeClear; /* light background around the logo, reached from the edges, is clear */
+	bool clearBlack; /* the clear pixels stored black, not the layer's backdrop colour (Max Payne's magenta,
+	                  * which showed round the lettering wherever the logo is drawn smoothly scaled: MP-1) */
 	/* pixels of these colours (0xRRGGBB) reached from outside the logo
 	 * or the picture's edges through others of them are clear, then
 	 * any left with at most one neighbour: the background showing at
@@ -135,6 +165,8 @@ typedef struct {
 	 * sky, its shadow's specks), or a layer's own background
 	 * (Battle Network Rockman EXE's blue) */
 	uint32_t edgeClear[8];
+	bool cyanEdgeClear; /* with edgeClear's flood: any teal to cyan pixel too (green and blue well over red:
+	                     * the water round Spyro: Attack of the Rhynocs' scroll, many shades: AR-1) */
 	/* a drop shadow of this colour (0xRRGGBB; either of a game's two
 	 * colour sets) stays only below and right of the lettering:
 	 * where there's lettering (or shadow kept) up to shadowReach rows
@@ -153,6 +185,7 @@ typedef struct {
 	 * subtitle), an emu_hide_sprites list; empty: none */
 	SpriteRule hide[2];
 	int rev; /* bump when extraction changes, so cached logos are made again */
+	int zoom; /* 2 or more: the logo drawn that many times its size, every pixel a whole block (CNS-1); 0: its own size */
 	/* The logo is painted into the whole title picture: render every
 	 * layer and keep the pixels inside this mask (THPS2). */
 	const LogoMask* mask;
@@ -173,6 +206,10 @@ typedef struct {
 
 typedef struct MapProfile {
 	const char* codes[4]; /* 4-char game codes this profile handles */
+	/* A Game Boy / Game Boy Color game's (GB-15, docs/GAME-BOY.md): beside each of its codes (the app's
+	 * own, "c..." / "g...") the id of the header it is made from (tools/gb_code.py), so a ROM whose
+	 * header comes to the same code but isn't this game gets another code (emu_rom_code). */
+	uint32_t gbId[4];
 	const char* title;
 	const char* listName; /* name in the game list instead of the file name */
 
@@ -498,7 +535,9 @@ typedef struct MapProfile {
 		/* (with live.fixed) the band under the view, rows `rows` tall: px is
 		 * the bottom screen's rows from live.fixed.band down (black to start
 		 * with), hud the HUD split's picture of the game's screen (its fixed
-		 * sprites only), clear its backdrop (0xRRGGBB) */
+		 * sprites only), clear its backdrop (0xRRGGBB). Called with game NULL
+		 * (and nothing else) when the game jumped (a state loaded, a rewind, a
+		 * restart: twins_jump): what it kept is another moment's, forget it */
 		void (*band)(Emu* game, const uint32_t* hud, uint32_t clear, uint32_t* px, int rows);
 	} tall;
 	/* Logo-only games whose levels are climbs (climb.c, game.c update_climb): in a
@@ -519,6 +558,29 @@ typedef struct MapProfile {
 		struct { uint32_t addr, orig, word; } patch[24];
 		struct { uint32_t table, x, y, map; } layer[3];
 	} climb;
+	/* (GB-18, docs/GAME-BOY.md; a Game Boy game's only: gbtwin.c) The game's other screen over both
+	 * screens from a copy of the game run beside it every frame: a game that flips between screens
+	 * (Pokemon Pinball's table, its top and bottom halves) shows the one it isn't on from the copy.
+	 * The copy is taken from the game's state after each of its frames and runs one frame, with its own
+	 * VRAM and colours and the `keep` RAM from its last frame (what it drew for its screen), and each
+	 * `flip` byte the game's with those bits turned over (the screen it is on). The first time, and
+	 * whenever a flip byte's value changes, it is taken fresh, flipped (or sent by `enter`) and run until
+	 * its flip bytes are the game's turned over and `ready` matches (at most enterFrames, default 60): the
+	 * game's own code brings it to the other screen. */
+	struct {
+		MemProbe on[3];      /* while these match (in the game): the view over both screens */
+		MemProbe gameTop[2]; /* while these match the game's own picture is the top screen's and the copy's the bottom's; else the other way round */
+		struct { uint32_t addr; uint8_t bits; } flip[2];
+		MemProbe ready[2];   /* (in the copy) it is on its screen: besides each flip byte being the game's turned over */
+		int enterFrames;
+		EmuGbRange keep[6];  /* RAM the copy keeps from its last frame */
+		/* (optional) instead of the flips, what sends the copy to the other screen when it's taken fresh, as the
+		 * game itself would go there (Pokemon Pinball: the ball put past the screen's edge) */
+		void (*enter)(Emu* copy);
+		/* (optional) the game's own step on the copy after the flips, every frame (the ball hidden and kept
+		 * still...): false skips the frame */
+		bool (*step)(Emu* game, Emu* copy);
+	} gbTwin;
 	/* A second button layout for games ported from four-face-button
 	 * consoles (Tony Hawk's: GBA L / R stand in for two face buttons). The
 	 * four-face layout puts GBA A on the top face button, B on the bottom,
@@ -556,7 +618,7 @@ typedef struct MapProfile {
 	int crop_x, crop_y, crop_w, crop_h;
 
 	/* Optional tighter crop that drops the screen's bezel and title bar
-	 * (used when map_crop is on), and rectangles (screen coords) to cover
+	 * (the capture's tidying, always on), and rectangles (screen coords) to cover
 	 * with empty map-grid tiles, e.g. button prompts drawn over the map.
 	 * gridX/gridY/gridCell give the phase and size of the background grid. */
 	int tight_x, tight_y, tight_w, tight_h;
@@ -568,7 +630,7 @@ typedef struct MapProfile {
 	 * replaced with the same pixel one or two grid cells to the side. */
 	struct { int x, y, w, h; } arrows[2];
 	int arrowKey;
-	/* Lettering to erase (when map_crop is on): inside the rect (screen
+	/* Lettering to erase (the capture's tidying): inside the rect (screen
 	 * coords), pixels of exactly these n colours (0xRRGGBB, n = 0 means 1; n < 0
 	 * paints the whole rect in rgb[0], for text that animates) are
 	 * filled in from the pixels around them (or, with flat, all set to the most
@@ -577,7 +639,7 @@ typedef struct MapProfile {
 	 * same spot 1-3 grid cells (gridCell) above and to the sides, outside any
 	 * grid rect: for prompts that also clear the map grid behind them. */
 	struct { int x, y, w, h; int n; uint32_t rgb[8]; bool flat, grid; } glyphs[10];
-	/* Recolouring (when map_crop is on, after glyphs): inside the rect, each
+	/* Recolouring (the capture's tidying, after glyphs): inside the rect, each
 	 * colour from[i] becomes to[i] (0xRRGGBB, n pairs). */
 	struct { int x, y, w, h; int n; uint32_t from[16], to[16]; } recolor[8];
 
@@ -600,6 +662,10 @@ typedef struct MapProfile {
 	MemProbe logoIfOr[2]; /* or while every one of these matches */
 	/* when they stop, the last picture at once (a pause screen closing), not the logo till a new one */
 	bool logoIfLast;
+	/* While these match (a pause), the whole second screen fades to black over a quarter of a second,
+	 * whatever it shows, and back as they stop: Jet Grind Radio's and Gunstar Super Heroes' pause screens
+	 * (second.c's sec.blackLevel, drawn by game.c and the libretro core) */
+	MemProbe blackIf[2];
 	/* Keys the game doesn't get while every `when` probe matches, with two screens only: a button whose
 	 * only job there is what the second screen already shows (Pokemon Mystery Dungeon's SELECT, the floor map) */
 	struct { uint16_t keys; MemProbe when[4]; } swallow;
@@ -618,10 +684,30 @@ typedef struct MapProfile {
 	struct {
 		MemProbe on[4];
 		MemProbe keep[4];
+		/* rewound to before the last HUD picture was drawn, `keep` holds nothing till a fresh one (WarioWare,
+		 * Inc.: a story rewound into, whose scene from after it isn't kept) */
+		bool keepNotRewound;
+		/* While the HUD picture is held and every `when` probe matches, the last `frames` pictures drawn play on from where
+		 * the last one came before; with swing.when matching, the rows above swing.y play the last swing.frames back and
+		 * forth over the last picture's rows below, as they shook (columns x0-x1) (WarioWare, Inc.: a scene still moving) */
+		struct {
+			int frames;
+			MemProbe when[2];
+			struct { MemProbe when[1]; int y, frames, x0, x1; } swing;
+		} replay;
 		/* While it's on, it stays on while these match too (it isn't
 		 * turned on by them): Super Mario Advance 2 fading out through a
 		 * pipe, which the world map does too on the way into a level. */
 		MemProbe stay[2];
+		/* Layer bg1 - 1's pixels in palette entries lo..hi, inside x0..x1, y0..y1, go the other way from the rest of
+		 * the layer (emu_hud_key): to the second screen from a layer the game screen keeps (TOCA World Touring Cars'
+		 * rev needle, drawn into its kerbs' layer), or back onto the game screen from one in bgMask, over everything
+		 * there (SEGA Rally Championship's snow, on its HUD's layer). bg1 0: none */
+		struct { int bg1, lo, hi, x0, y0, x1, y1; } key;
+		/* A state saved while `stay` matches (a pause; an empty `stay` always does) keeps the last live HUD picture; loaded, the
+		 * split comes on at once with it and holds it till the pause ends, so `freeze` must use the same probe as `stay`
+		 * (Nicktoons Racing: the game has no HUD in its memory while paused) */
+		bool statePic;
 		/* Once every one of these has matched while `on` does, the HUD
 		 * stays off (the logo) until on[0] stops matching, or a state is
 		 * loaded: Mario & Luigi: Superstar Saga, from a battle's results
@@ -650,6 +736,18 @@ typedef struct MapProfile {
 			 * picture (a full GBA screen) instead of the logo (Super
 			 * Mario Advance 4: its status bar over the inventory) */
 			bool mapBelow;
+			/* the sprites that go with it on this layer instead of hud.objs (none: the same; WarioWare, Inc.: the
+			 * boombox arriving on BG1, its sprites then in the call-outs' tiles; Dragon Ball: Advanced Adventure:
+			 * its fights' HUD, all sprites, along the top and the bottom) */
+			SpriteRule objs[4];
+			/* hud.overMap: on this layer the HUD is drawn as for a profile without overMap (whole, as a picture over
+			 * the logo, logoBelow and its fields), not cut into pieces in the map picture (Dragon Ball: Advanced
+			 * Adventure: its fights' HUD over the logo, its stages' pieces in the collectibles screen) */
+			bool plain;
+			/* or while every probe of any of these matches (up to 3 each), ahead of the main layer (WarioWare,
+			 * Inc.: each stage's arrival, drawn on the in-between's own layer in some stages) */
+			MemProbe onOr[9][3];
+			int onOrHold; /* frames it stays after those or `on`, till the main layer takes over (the gap between) */
 			/* On this layer the HUD is only its top `rows` (0: the whole screen): the game draws the rest, and the
 			 * second screen keeps the main layer's last picture below them, from a frame where every `heldWhen`
 			 * probe matches (Pokemon Mystery Dungeon: its status line live over the kept map) */
@@ -658,6 +756,10 @@ typedef struct MapProfile {
 		} alt;
 		SpriteRule objs[12]; /* the sprites that move with it */
 		int goneAfter; /* frames with neither the HUD nor `keep` before the logo comes back (0: 20) */
+		/* The other layer (alt) coming on while the second screen shows the logo: the game screen's picture (the live HUD
+		 * picture if that's dark) slides across the seam over `frames` frames, the live one fading in over the last `lit`;
+		 * not while every `unless` probe matches (WarioWare, Inc.: each stage's arrival); frames 0: off */
+		struct { int frames, lit; MemProbe unless[1]; } slide;
 		/* Boxes of the HUD picture (the game's coordinates) whose pixels are
 		 * kept for up to `frames` frames after they were last drawn, so a
 		 * piece the game blinks stays steady (Mario Golf: Advance Tour's
@@ -670,6 +772,31 @@ typedef struct MapProfile {
 		 * one hides) */
 		SpriteRule onWith;
 		int onLost;
+		/* While every one of these matches and the HUD is off, its objs sprites are hidden from the game screen,
+		 * so nothing of it shows there first (Banjo-Pilot's map, sliding in before onWith sees it, BP-8) */
+		MemProbe hideBefore[2];
+		/* The frame the split comes back on after `keep` stops matching (a pause closing) was drawn before it was on, with
+		 * the game's own HUD in it: the last kept frame's picture is shown instead (Digimon Racing's LAP and map) */
+		bool resumeHold;
+		/* with resumeHold: for up to 8 frames after the split comes back, while no sprite like this is shown, the map's
+		 * box (hud.map) is the picture it had when one last was, so the map keeps its dots (Digimon Racing: the game
+		 * draws its sprites again two frames after the HUD) */
+		SpriteRule resumeWith;
+		/* with onWith: `on` alone turns it on too within onAgain frames of the split going off (or of the other
+		 * layer), and wherever every onCold probe matches (WarioWare, Inc.: the zoom out of the next in-between, the
+		 * scene's sprites gone; a state loaded into a microgame, a long boss); 0 / none: neither */
+		int onAgain;
+		MemProbe onCold[2];
+		/* on the main layer the second screen's picture is drawn again only while a sprite like this shows
+		 * (WarioWare, Inc.: the scene's own sprites, gone through its zooms); none: always */
+		SpriteRule drawWith;
+		/* the second screen's picture held while BG `bg` has more see-through pixels than the fewest since the HUD
+		 * showed, plus `over`; with `gone` or more, `on` doesn't match (WarioWare, Inc.: its zooms open holes in
+		 * the scene's layer, and some leave it on, all clear, into the microgame); over 0: off */
+		struct { int bg, over, gone; } holdClear;
+		/* count as `on` a frame before it matches (the onWith, onAgain and onCold rules still apply), so the frame `on`
+		 * first matches on isn't the game's own (WarioWare, Inc.: the zoom out of the first stage's TV) */
+		MemProbe onSoon[5];
 		/* Every frame, on the main thread, with whether the split is on (false also at a state
 		 * load): the profile may draw the HUD's sprites elsewhere in its picture
 		 * (emu_hud_place). rom: the game's file, for a copy of its own (Mario Pinball Land:
@@ -683,6 +810,10 @@ typedef struct MapProfile {
 		 * comfortably) in the middle of the second screen. */
 		MemProbe layout[4];
 		struct { int x0, y0, x1, y1; } sign, map;
+		/* The measured map's room on the second screen (GBA pixels): 2x if it
+		 * fits, else 1.5x, centred in it (none, x1 <= x0: 49..229 x 34..154,
+		 * room beside Mario Kart's faces and under its top row) */
+		struct { int x0, y0, x1, y1; } mapFit;
 		/* The map's place instead (F-Zero: GP Legend): the `map` box itself
 		 * (not measured), drawn `scale` second-screen pixels per HUD pixel
 		 * (2: twice as big), its centre at cx, its bottom at bottom (GBA
@@ -695,6 +826,19 @@ typedef struct MapProfile {
 			 * but those under a dot), the dots laid on it as drawn; 0:
 			 * shown as drawn */
 			int holdTile, dotTile;
+			/* the map drawn (and measured) only while a sprite like this
+			 * shows: GT Advance's, once it has slid into its place (not cut
+			 * off part way in, nor as it slides away); none: always */
+			SpriteRule with;
+			/* with `with`: the sprites that slide with the map (its own, its dots): left of `with`'s place, the HUD draws them
+			 * whole that far right, and with `under` the big map slides in step too (GT Advance) */
+			SpriteRule slide;
+			/* scale 2: the big map drawn in the HUD's own layer, first, so its
+			 * dots go under the HUD's other pieces (GT Advance's TOTALTIME) */
+			bool under;
+			/* not 0: the map centred between rows top and bottom (the first and last it may use), instead of its
+			 * bottom on bottom; by the `with` sprite's own rows (GT Advance, between its readouts) */
+			int top;
 		} mapAt;
 		/* While `on` matches but the HUD has drawn nothing for a third of a
 		 * second, the logo instead (F-Zero: GP Legend's course fly-in, with
@@ -712,6 +856,39 @@ typedef struct MapProfile {
 		 * plain dark) */
 		unsigned backdrop;
 		int backdropRows;
+		/* The backdrop taken once these match instead (GT Advance: the camera
+		 * behind the car, after the course's fly-round), faded in from black;
+		 * none till then, not the last race's */
+		MemProbe backdropWhen[2];
+		/* with backdropWhen: nothing of the HUD on the second screen till the
+		 * backdrop is taken (black), then it fades in with it (GT Advance) */
+		bool backdropHud;
+		/* with backdropHud: the HUD shows over black after this many of its pictures with no backdrop taken
+		 * (it stays as the backdrop fades in under it); 0: it waits for the backdrop */
+		int backdropHudMax;
+		/* with backdropHud: the pieces that go back onto the game screen wait for the backdrop too, so a first
+		 * frame's half-drawn pieces never show there (Nicktoons Racing: a row of the item box's tiles) */
+		bool backdropHudGame;
+		/* with backdropWhen: the backdrop of the race before is dropped each time the HUD comes on, not only
+		 * where backdropWhen fails then (Nicktoons Racing: its flag stays set into a Cup's next course) */
+		bool backdropFresh;
+		/* the backdrop isn't taken again as the split comes back after `keep` (a pause closing): the race's own stays
+		 * (Digimon Racing: the scenery behind LAP and the map changed after every pause); the plain grab only
+		 * (backdrop without backdropWhen) */
+		bool backdropKeep;
+		/* the backdrop's sky the game's backdrop colour (palette 0) as it's written
+		 * line by line, not black: Banjo-Pilot paints its skies there */
+		bool backdropSky;
+		/* the renderer's lines drawn again, where mGBA would keep a line nothing it reads changed on: every line of
+		 * a backdrop's take (a still scene's came out black but for the lines that moved: GT Advance's grid), and the
+		 * game's lines when the split turns a layer on or off (a state loaded paused writes nothing, so the old
+		 * layers stayed). The racing games only: other games' pictures were made, and their rules written, with
+		 * the kept lines (Crash Nitro Kart's hub, Pokemon Mystery Dungeon's menus, Super Mario Advance 2's
+		 * message boxes) */
+		bool redraw;
+		/* the backdrop's first row: the rows above it are the game's own blanking (GT Advance 2's two black
+		 * rows), not its sky */
+		int backdropTop;
 		/* Another scene with the same `on` registers (Mario Kart's cup
 		 * podium): while `when` also matches, these sprites move too and the
 		 * backdrop is the game's logo, dimmed, instead of the grabbed
@@ -784,6 +961,10 @@ typedef struct MapProfile {
 		 * of the logo, as alt.mapBelow does on the other layer (Mario vs.
 		 * Donkey Kong: its pause box's top lines over the HUD) */
 		bool mapBelow;
+		/* With mapBelow: the logo drawn over the map picture too, centred between rows logoTop and
+		 * logoAbove (0: the bottom), made smaller if it doesn't fit there (Gunstar Super Heroes: the pause
+		 * screen's blue under its HUD, GSH-3) */
+		bool logoOverMap;
 		/* With mapBelow: the map picture shows only under the HUD; while
 		 * the HUD is off, the logo (Mario Golf: Advance Tour's hole
 		 * layout, behind its HUD on the course, the logo in its menus) */
@@ -793,6 +974,12 @@ typedef struct MapProfile {
 		 * Advance 4: World-e's status bar sliding off and back as the
 		 * inventory opens and closes, SM4-8) */
 		MemProbe freeze[2];
+		/* Or while every one of these matches (0: none): a second reason to hold it (Max Payne: its pause
+		 * box, MP-3, beside its doorways' fades in `freeze`) */
+		MemProbe freezeOr[2];
+		/* frames it stays frozen after they stop matching (GT Advance: its
+		 * pause flag clears a frame before the HUD's sprites are back) */
+		int freezeTail;
 		/* The HUD split draws some of its sprites with other tiles each frame (Cruis'n Velocity's time
 		 * box, the race's total once it's over): fills oamIndex / tile (up to 8), returns how many. */
 		int (*retile)(Emu* e, int* oamIndex, uint16_t* tile);
@@ -806,6 +993,10 @@ typedef struct MapProfile {
 		 * Mario Advance 2: BG3 is the status bar in rows 0-15, and
 		 * message boxes, or in some levels the scenery, below) */
 		int rows;
+		/* The game screen's top rowsBlack rows black while the split is on, over everything the game draws there (what
+		 * the HUD covered on the GBA, often garbage the game fills as its camera goes: Gunstar Super Heroes, GSH-2); may
+		 * be more than `rows` (a HUD row left off the second screen). Not on the 3DS's armGBA */
+		int rowsBlack;
 		/* The same (unused). */
 		bool logoBehind;
 		/* With logoBelow: the logo goes in the room below this row
@@ -815,6 +1006,13 @@ typedef struct MapProfile {
 		/* With logoBelow: the logo at num/den of its own size (GEN-1), area-averaged
 		 * (0: its own size; Kururin: 3/4, also on the idle second screen) */
 		struct { int num, den; } logoScale;
+		/* With logoBelow: the logo centred in the rows above this one instead (0: below the HUD), and below
+		 * logoTop's row (0: from the top), for a HUD along the bottom (Max Payne: its logo near the top,
+		 * under New York Minute's timer, MP-4) */
+		int logoAbove;
+		/* With logoAbove: the logo's left edge this many pixels in instead of centred across (0: centred)
+		 * (Max Payne: the top left, MP-4) */
+		int logoLeft;
 		/* With logoScale: that size only under the HUD; the idle logo keeps its own (Mario Golf:
 		 * Advance Tour's, between the HUD's four corners) */
 		bool logoScaleHud;
@@ -854,6 +1052,18 @@ typedef struct MapProfile {
 			 * its right edge goes at x1, its top at y0. Until there's a
 			 * capture since the picture was taken, the picture's own. */
 			struct { int x0, y0, x1, y1; uint32_t fill, key; } over;
+			/* The picture as taken (rows y0 on, n of them, GBA_W wide, the
+			 * game screen's pixel format), changed by the profile before
+			 * it's kept: the game's own pixels moved or recoloured
+			 * (Street Fighter Alpha 3: VERSUS's letters painted over in
+			 * their bar's orange, SFA-6); NULL: kept as taken */
+			void (*edit)(uint32_t* pic, int y0, int n);
+			/* Sprites left out of the picture as it's taken (drawn again
+			 * without them, the game put back as it was): Street Fighter
+			 * Alpha 3's -ism names and blue stripes along the VS screen's
+			 * bottom, which would sit under the HUD's gauges (SFA-6); none:
+			 * as drawn */
+			SpriteRule hide[2];
 		} held;
 		/* While every `mirror` probe matches, or every `mirrorOr` one: the
 		 * whole game screen goes to the second screen, and the game screen
@@ -903,6 +1113,9 @@ typedef struct MapProfile {
 		 * and the second screen keeps its map picture or logo (River City
 		 * Ransom EX's top bar, which its Status capture shows anyway) */
 		bool drop;
+		/* The game's own layers held behind the game screen while the split is on (NULL: off); a game's variants that
+		 * move its addresses point at a copy of their own */
+		const HudGameBack* gameBack;
 		/* register bits the renderers go without while it's on
 		 * (emu_hud_game_reg) */
 		struct { uint32_t addr; uint16_t bits; } gameReg;
@@ -986,17 +1199,19 @@ typedef struct MapProfile {
 	 * always): Lady Sia's HUD only in play, so its menus, credits and
 	 * own pause screen are drawn whole */
 	MemProbe hideWhen[2];
-	/* Sprites left out of the map capture (when map_crop is on): prompts the
+	/* BG layers (bit n: BGn) left off the game screen with hideSprites, while hideWhen matches (it must be set):
+	 * Tales of Phantasia's little map, on BG0 inside its sprite frame (TOP-8) */
+	unsigned hideLayers;
+	/* Sprites left out of the map capture: prompts the
 	 * game draws over the map as sprites (Fusion's "A OBJECTIVE"), so the map
 	 * underneath shows instead. */
 	SpriteRule captureHide[6];
-	/* The capture draws only the sprites that match one of these (map_crop
-	 * on or off): Lady Sia's pause screen, without a level's thing the game
+	/* The capture draws only the sprites that match one of these: Lady Sia's pause screen, without a level's thing the game
 	 * left in the sprite table (a platform). */
 	SpriteRule captureKeep[12];
 	/* The capture shows only these BG layers (bit i: BG i) and sprites, over
 	 * black, with captureHide always applied (0: the whole screen, sprites
-	 * hidden only with map_crop): Tony Hawk's Pro Skater 3's goal list,
+	 * hidden only by the capture's tidying): Tony Hawk's Pro Skater 3's goal list,
 	 * its panel without the scene behind. */
 	unsigned captureLayers;
 	/* with captureLayers: the colour behind them (GBA BGR555; 0: black):
@@ -1012,7 +1227,7 @@ typedef struct MapProfile {
 
 	/* A raised piece of bezel painted over a prompt that sits in a notch of
 	 * the bottom bezel bar (Zero Mission's "SELECT / CHANGE AREAS"), when
-	 * map_crop is on. The bar's top edge is at row `base`; its notch spans
+	 * the capture tidies it. The bar's top edge is at row `base`; its notch spans
 	 * n0..n1 and is filled in. Above it the tab's flat top runs x0..x1 at row
 	 * `top`, its ends slope down one pixel per row to the bar. Each pixel is
 	 * coloured by its depth below that outline: colors[0] (outline),
@@ -1080,6 +1295,10 @@ typedef struct MapProfile {
 	 * loaded state or a new game); a rule of the game's own (paused: the other page) shows over it while
 	 * it holds, and the choice comes back after (MF-7, MZM-7) */
 	bool keepView;
+	/* pages (GEN-14): the page chosen by hand stays through a room's change (its timer too, with
+	 * Auto-rotate on), not a loaded state or a new game; a page count that changes meanwhile (the
+	 * game paused on a page: the other one alone) keeps the choice for after (SLM-10) */
+	bool keepPage;
 	/* Values computed from the game's memory, read by MemProbes at
 	 * addresses from 0xF0000000 (memprobe_virtual, mapcap.h): Fire
 	 * Emblem's processes, which move between slots. */
@@ -1128,6 +1347,14 @@ bool profile_known_mod(const char* gameCode, uint32_t crc);
  * its ROM's CRC32 is in No-Intro's Game Boy / Game Boy Color lists (src/dumps_gb_data.h, GB-14) */
 bool profile_code_is_gb(const char* gameCode);
 bool profile_gb_dump_known(uint32_t crc);
+/* (GB-15) Is the Game Boy code a profile's (its gbId[] beside it)? 1: yes, and id is the one
+ * claimed with it (this game's); -1: yes, but another header's; 0: no profile's. */
+int profile_gb_claim(const char* code, uint32_t id);
+/* (GB-16) The first part of a profile a Game Boy / Game Boy Color game can't use (they work on the
+ * GBA's own renderer, memory map or code: sprite rules, layers, the HUD split, the tall and climb
+ * views...), named as in the profile, or NULL when it uses none: a profile that names one gets no
+ * second screen on a Game Boy game, and says so in the log (second.c second_open_profile). */
+const char* profile_gb_unsupported(const MapProfile* p);
 /* The release's No-Intro name, without a revision's or reissue's mark
  * ("Mario & Luigi - Superstar Saga (USA)"); false if it has no list of dumps */
 bool profile_release_name(const char* gameCode, char* out, size_t size);

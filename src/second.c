@@ -11,6 +11,7 @@
 #include "twins.h"
 #include "rgba.h"
 #include "climb.h"
+#include "gbtwin.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -46,6 +47,7 @@ static void second_map_setup(const char* code, bool logoOnly);
 static bool frame_is_dark(Emu* e);
 /* a loaded state's block, not yet put back, dropped (second_open) */
 static void second_restore_drop(void);
+static const MapProfile* gbTwinProf; /* (GB-18) a Game Boy game's copy for its other screen (gbtwin.c) */
 /* the climb view's counters (update_climb), started again by second_open */
 static int climbMissing; /* frames in a level with no picture from the copy */
 static int climbBetween; /* frames of black since a level went, with the view still up */
@@ -71,6 +73,7 @@ static void load_stale_set(bool pic) {
 void second_new_subject(void) {
 	trace("new_subject");
 	sec.refresh.forceMap = true;
+	sec.refresh.forceRoom = false;
 }
 
 /* the map's frames animate (not a profile whose map is still: mapStill) */
@@ -286,6 +289,7 @@ static bool update_still(void) {
  * kept on its own) */
 static void map_show_new(bool fresh) {
 	sec.mapInactive = false;
+	if (!fresh) sec.capRoom = false; /* (a state's own picture: a loaded state) */
 	if (!fresh || sec.capSubject) sec.capSubject = false, toggle_new_subject();
 	hud_new_map(fresh); /* (what the HUD split keeps of it: hud.c) */
 	sec.mapShownIdx = -1;
@@ -320,6 +324,9 @@ static void map_refresh_step(void) {
 		lf = lf || sec.logoHolding > 0;
 		if (sec.debug && lf != sec.logoForced) fprintf(stderr, "frame %llu: logo only %s\n", (unsigned long long) sec.frame, lf ? "on" : "off");
 		sec.logoForced = lf;
+		/* (blackIf: the second screen fading to black while it matches, back as it stops; 16 frames) */
+		bool black = lp && lp->blackIf[0].addr && memprobes_match(lp->blackIf, 2, sec.emu);
+		sec.blackLevel = black ? S_MIN(255, sec.blackLevel + 16) : S_MAX(0, sec.blackLevel - 16);
 	}
 	if (sec.mc) {
 		++sec.refresh.sinceMapRequest;
@@ -329,6 +336,7 @@ static void map_refresh_step(void) {
 		if (sec.hideWhenProf && memprobes_match(sec.hideWhenProf->hideWhen, 2, sec.emu) != sec.hideWhenOn) {
 			sec.hideWhenOn = !sec.hideWhenOn;
 			emu_hide_sprites(sec.emu, sec.hideWhenOn ? sec.hideWhenProf->hideSprites : NULL, sec.hideWhenOn ? sec.hideWhenN : 0);
+			if (sec.hideWhenProf->hideLayers) emu_layers(sec.emu, sec.hideWhenOn ? 0x1F & ~sec.hideWhenProf->hideLayers : 0x1F);
 			if (sec.debug) fprintf(stderr, "frame %llu: sprite hiding %s\n", (unsigned long long) sec.frame, sec.hideWhenOn ? "on" : "off");
 		}
 		bool dark = frame_is_dark(sec.emu);
@@ -336,6 +344,7 @@ static void map_refresh_step(void) {
 		sec.refresh.wasDark = dark;
 		if (sec.refresh.refreshAt >= 0 && (long) sec.frame >= sec.refresh.refreshAt) {
 			sec.refresh.forceMap = true;
+			sec.refresh.forceRoom = true;
 			sec.refresh.refreshAt = -1;
 			if (sec.debug) fprintf(stderr, "frame %llu: room transition\n", (unsigned long long) sec.frame);
 		}
@@ -343,7 +352,7 @@ static void map_refresh_step(void) {
 			/* quit to the title: the map belongs to the old session */
 			sec.mapShownIdx = -1;
 			sec.mapInactive = false;
-			sec.refresh.forceMap = true;
+			sec.refresh.forceMap = true, sec.refresh.forceRoom = false;
 			/* (always logged: what sends the second screen back to the logo) */
 			fprintf(stderr, "frame %llu: second screen back to the logo (the profile's menu probes matched)\n", (unsigned long long) sec.frame);
 		}
@@ -402,7 +411,8 @@ static void map_refresh_step(void) {
 				sec.refresh.sinceMapRequest = 0;
 				sec.refresh.lastRoomKey = rk;
 				sec.capSubject = roomChanged || sec.refresh.forceMap; /* (not a refresh of the same subject) */
-				sec.refresh.forceMap = false;
+				sec.capRoom = sec.refresh.forceMap ? sec.refresh.forceRoom : roomChanged;
+				sec.refresh.forceMap = false, sec.refresh.forceRoom = false;
 				if (loadStale) loadStaleAsked = true;
 				if (sec.pressCap) sec.pressCap = false, sec.tgCapWant = sec.capDone + 1;
 			}
@@ -527,6 +537,9 @@ void snapshot_hiding_sprites_poke(const SpriteRule* hide, int n, const SpriteRul
  *   SNAP the screen copied there (THPS2's goal sheet)
  *   TITL the level name kept above the HUD (Super Mario Advance 2)
  *   CARD the title card taken (Sonic Advance)
+ *   HELD, HNUM  the HUD's held rows and the number over them (hud.held)
+ *   HUDP the HUD picture of a pause (hud.statePic: Nicktoons Racing), GBA_W x GBA_H pixels; 153,608 bytes
+ *        in every game's largest block
  * Put back at the next frame after the load (second_frame_start), where
  * the game's code is the same; anything else of the second screen comes
  * back from the loaded game as usual. */
@@ -590,15 +603,18 @@ void* second_state_save(size_t* n) {
 		if (c.p) blob_section(&b, "CARD", c.p, c.n);
 		free(c.p);
 	}
+	const uint32_t* hudPic = hud_state_picture(); /* (hud.statePic: a pause's HUD, which the game doesn't keep) */
+	if (hudPic) blob_section(&b, "HUDP", hudPic, sizeof(hud.hudPx));
 	*n = b.n;
 	return b.p;
 }
 
 /* the header, then MAP or SNAP (never together: the larger), TITL (32 rows at
- * most), HELD, HNUM and CARD at their largest (crops are inside the GBA frame) */
+ * most), HELD, HNUM, CARD and HUDP at their largest (crops are inside the GBA frame) */
 size_t second_state_max_size(void) {
 	size_t pic = (size_t) GBA_W * GBA_H * 4, map = 8 + 16 + pic * MAP_MAX_FRAMES, snap = 8 + sizeof(sec.snapShown);
-	return 12 + (map > snap ? map : snap) + (8 + 4 + (size_t) GBA_W * 32 * 4) + (8 + 4 + pic) + (8 + 8 + pic) + (8 + 4 + sizeof(hud.cardBest));
+	return 12 + (map > snap ? map : snap) + (8 + 4 + (size_t) GBA_W * 32 * 4) + (8 + 4 + pic) + (8 + 8 + pic) +
+	       (8 + 4 + sizeof(hud.cardBest)) + (8 + pic);
 }
 
 static const uint8_t* blob_find(const uint8_t* b, size_t n, const char* tag, uint32_t* size) {
@@ -630,7 +646,7 @@ void second_state_load(const uint8_t* b, size_t n) {
 	hud.mapTitleN = 0, hud.hudLogoBelowDone = false;
 	++hud.mapTitleGen;
 	hud.heldN = 0, hud.heldNumW = 0, hud.heldArmed = true;
-	sec.logoForced = false, sec.logoHolding = 0;
+	sec.logoForced = false, sec.logoHolding = 0, sec.blackLevel = 0;
 	if (!ours) {
 		if (b && sec.debug) fprintf(stderr, "load state: its second screen is for another game or version: not used\n");
 		loadStale = false; /* (as before: GEN-7) */
@@ -674,7 +690,11 @@ void second_state_load(const uint8_t* b, size_t n) {
 	}
 	if (hud.hudProf && hud.hudProf->hud.held.y1 && (d = blob_find(b, n, "HELD", &sz)) && sz >= 4) {
 		int rows = (int) rd32(d);
-		if (rows > 0 && rows <= GBA_H && sz == 4 + (size_t) GBA_W * rows * 4) memcpy(hud.heldPic, d + 4, sz - 4), hud.heldN = rows;
+		/* (only a picture of the rows the profile takes: one an earlier build took otherwise
+		 * would land in the wrong place, Street Fighter Alpha 3's VS screen, SFA-6) */
+		const typeof(hud.hudProf->hud.held)* hp = &hud.hudProf->hud.held;
+		int want = S_MIN(hp->y1, GBA_H - 1) - hp->y0 + 1;
+		if (rows == want && sz == 4 + (size_t) GBA_W * rows * 4) memcpy(hud.heldPic, d + 4, sz - 4), hud.heldN = rows;
 	}
 	if (hud.hudProf && hud.hudProf->hud.held.over.x1 && (d = blob_find(b, n, "HNUM", &sz)) && sz >= 8) {
 		int w = (int) rd32(d), hh = (int) rd32(d + 4);
@@ -685,9 +705,11 @@ void second_state_load(const uint8_t* b, size_t n) {
 		memcpy(hud.cardBest, d + 4, sizeof(hud.cardBest));
 		card_backdrop();
 	}
-	if (sec.debug) fprintf(stderr, "load state: the second screen from it (%s%s%s%s%s)\n", blob_find(b, n, "MAP ", &sz) ? " map" : "",
+	if (hud.hudProf && hud.hudProf->hud.statePic && (d = blob_find(b, n, "HUDP", &sz)) && sz == sizeof(hud.hudPx))
+		hud_state_picture_loaded(d);
+	if (sec.debug) fprintf(stderr, "load state: the second screen from it (%s%s%s%s%s%s)\n", blob_find(b, n, "MAP ", &sz) ? " map" : "",
 	                   blob_find(b, n, "SNAP", &sz) ? " copy" : "", blob_find(b, n, "TITL", &sz) ? " title" : "", blob_find(b, n, "CARD", &sz) ? " card" : "",
-	                   blob_find(b, n, "HELD", &sz) ? " held" : "");
+	                   blob_find(b, n, "HELD", &sz) ? " held" : "", blob_find(b, n, "HUDP", &sz) ? " HUD" : "");
 }
 
 static void update_snapshot(void) {
@@ -766,6 +788,7 @@ static void second_map_setup(const char* code, bool logoOnly) {
 		/* (with hideWhen: off until the frame loop finds it matching) */
 		sec.hideWhenProf = prof && nRules && prof->hideWhen[0].addr ? prof : NULL;
 		sec.hideWhenN = nRules, sec.hideWhenOn = false;
+		if (sec.hideWhenProf && sec.hideWhenProf->hideLayers) emu_layers(sec.emu, 0x1F); /* (hideLayers: on until hideWhen matches) */
 		emu_hide_sprites(sec.emu, prof && !sec.hideWhenProf ? prof->hideSprites : NULL, sec.hideWhenProf ? 0 : nRules);
 		emu_hide_grouped(sec.emu, prof && prof->hideGrouped);
 	} else if (!logoOnly) {
@@ -801,13 +824,22 @@ static void second_open_profile(const char* rom, const char* code, int screens, 
 	 * profile's live view) */
 	sec.tgState = TG_IDLE, sec.fadeLevel = 256, sec.tgFrames = 0, sec.fadeUpload = false;
 	sec.viewAlt = sec.viewWait = sec.pressCap = false, sec.tgCapWant = 0, sec.pageOffset = 0;
-	sec.logoForced = false, sec.logoHolding = 0;
-	sec.liveOn = false, sec.livePx = NULL, sec.capSubject = false;
+	sec.logoForced = false, sec.logoHolding = 0, sec.blackLevel = 0;
+	sec.liveOn = false, sec.livePx = NULL, sec.capSubject = false, sec.capRoom = false;
 	/* A quick-load can be queued just before the core detects the new subgame. */
 	if (!switching || !restorePending || !second_state_matches(restoreBlock, restoreN, sec.subCode)) second_restore_drop();
 	if (!sec.cfg->map) return;
-	sec.mc = mapcap_create(rom, code, true);
 	const MapProfile* lp = profile_find(code);
+	/* (GB-16) a Game Boy game's profile: the captures on the hidden copy only; one that asks for
+	 * anything a Game Boy game can't have gets no second screen at all (the idle one, GB-3) */
+	if (lp && emu_is_gb(sec.emu)) {
+		const char* no = profile_gb_unsupported(lp);
+		if (no) {
+			fprintf(stderr, "map profile: %s: %s isn't available for a Game Boy game: no second screen\n", lp->title, no);
+			return;
+		}
+	}
+	sec.mc = mapcap_create(rom, code, true);
 	memprobe_virtual = lp ? lp->virt : NULL;
 	sec.logoOnly = lp && lp->logoOnly;
 	sec.snapProf = sec.logoOnly && lp->snap.showMin ? lp : NULL;
@@ -823,6 +855,13 @@ static void second_open_profile(const char* rom, const char* code, int screens, 
 #ifndef __3DS__ /* (another copy of the game, as the tall view's: not on a New 3DS) */
 	sec.climbProf = sec.logoOnly && lp->climb.on[0].addr && sec.cfg->tallLive && screens > 1 && climb_open(rom, lp, sec.emu, !getenv("GBADS_CLIMB_INSTEP")) ? lp : NULL;
 #endif
+	/* (GB-18) a Game Boy game's other screen from a copy */
+	gbTwinProf = NULL;
+	if (sec.logoOnly && lp->gbTwin.on[0].addr && sec.cfg->tallLive && screens > 1 && emu_is_gb(sec.emu)) {
+		/* (both screens one picture size: the game screen in the GBA's frame, GB-2, as the copy's) */
+		if (!strcmp(sec.cfg->gbSize, "native") || emu_gb_border(sec.emu)) fprintf(stderr, "gb twin: off with the Game Boy screen size or the Super Game Boy border (GB-18)\n");
+		else if (gbtwin_open(rom, lp, sec.emu)) gbTwinProf = lp;
+	}
 	sec.overOn = false;
 	hud_setup(lp, screens); /* (hud.c) */
 	sec.snapShow = sec.snapRevert = 0;
@@ -857,7 +896,7 @@ bool second_logo_only_game(const char* code) {
 	const MapProfile* lp = profile_find(code);
 	if (!lp) return true;
 	if (!lp->logoOnly) return false;
-	bool live = (lp->tall.on[0].addr || lp->climb.on[0].addr) && sec.cfg->tallLive;
+	bool live = (lp->tall.on[0].addr || lp->climb.on[0].addr || lp->gbTwin.on[0].addr) && sec.cfg->tallLive;
 	return !live && !lp->snap.showMin && !lp->hud.on[0].addr && !lp->gyroDial;
 }
 
@@ -879,10 +918,14 @@ void second_run_frame(uint32_t keys) {
 	bool live = twins_before(keys);
 	twins_second_start(keys);
 	if (sec.climbProf) climb_begin(sec.emu, keys, sec.climbOn);
+	if (gbTwinProf) gbtwin_begin(sec.emu, keys);
 	emu_frame(sec.emu, keys & 0x3FF);
 	if (sec.climbProf) climb_end(sec.emu);
 	twins_after(live);
+	++hud.hudAge;
 }
+
+static bool jumped; /* second_jump with neither a state loaded nor a restart after it yet: a rewind step */
 
 /* the game jumped (a state loaded, a rewind, a restart): what the Pinball
  * copies and the climb copy kept is another moment's. (Was in game.c's
@@ -892,6 +935,8 @@ void second_jump(void) {
 	twinSeq += 2;
 	twins_jump();
 	climb_reset();
+	gbtwin_reset();
+	jumped = true;
 }
 
 /* A state was loaded into the game (after second_jump): its second-screen
@@ -904,6 +949,7 @@ static void second_restore_drop(void) {
 }
 void second_state_loaded(uint8_t* block, size_t n) {
 	trace_loaded(block, n);
+	jumped = false;
 	free(restoreBlock);
 	restoreBlock = block, restoreN = n;
 	restorePending = true;
@@ -912,6 +958,7 @@ void second_state_loaded(uint8_t* block, size_t n) {
 	hud.mirrorHave = false; /* (hud.mirror: the picture from before is another moment's) */
 	hud.hudOffLatch = false; /* (hud.offAfter: found again from the loaded game) */
 	hud.onWithAt = 0; /* (hud.onWith: a sprite seen before the load doesn't hold the HUD on after it) */
+	hud_state_loaded();
 	if (hud.hudProf && hud.hudProf->hud.place) hud.hudProf->hud.place(sec.emu, sec.romPath, false); /* (hud.place: worked out again from the loaded game) */
 }
 
@@ -952,6 +999,7 @@ int second_shown(bool* dim) {
  * (Was in game.c's restart_game.) */
 void second_restarted(void) {
 	trace("restarted"); /* (the host reset the game, emu_reset: a replay resets it here) */
+	jumped = false;
 	sec.mapShownIdx = -1; /* back to the logo until the next map */
 	loadStale = false;
 	tall_reset(hud.hudPx);
@@ -1003,6 +1051,8 @@ void second_close(void) {
 	profile_live_end();
 	twin_close();
 	climb_close();
+	gbtwin_close();
+	gbTwinProf = NULL;
 	map_frames_free();
 	free(sec.stillPx);
 	sec.stillPx = NULL;
@@ -1167,12 +1217,43 @@ static void update_climb(void) {
 	sec.mapShownIdx = 0;
 }
 
+/* profile.gbTwin (GB-18): while `on` matches, the game's picture and the copy's (the other screen) over
+ * both screens, the game's on top while gameTop matches; the copy's picture comes from the frame the
+ * game has just run. Called after each frame by second_step, as update_climb. */
+static void update_gbtwin(void) {
+	bool on = memprobes_match(gbTwinProf->gbTwin.on, 3, sec.emu);
+	const uint32_t* other = NULL;
+	if (on && gbtwin_step(sec.emu)) other = gbtwin_picture();
+	if (!on) gbtwin_reset();
+	if (!other) {
+		if (tallLive) {
+			sec.mapShownIdx = -1;
+			fprintf(stderr, "frame %llu: one screen again\n", (unsigned long long) sec.frame);
+		}
+		tallLive = false;
+		return;
+	}
+	bool gameTop = gbTwinProf->gbTwin.gameTop[0].addr && memprobes_match(gbTwinProf->gbTwin.gameTop, 2, sec.emu);
+	static int gameTopWas = -1;
+	if (!tallLive) gameTopWas = -1;
+	if (tallLive && gameTop != gameTopWas) fprintf(stderr, "frame %llu: the game on the %s screen\n", (unsigned long long) sec.frame, gameTop ? "top" : "bottom");
+	gameTopWas = gameTop;
+	if (gameTop) emu_fb_copy(sec.emu, tallTop), memcpy(tallBot, other, sizeof(tallBot));
+	else memcpy(tallTop, other, sizeof(tallTop)), emu_fb_copy(sec.emu, tallBot);
+	uint32_t* second = sec.cfg->swap ? tallTop : tallBot;
+	sec.hooks.presentGba(second);
+	if (!tallLive) fprintf(stderr, "frame %llu: the other screen from the copy (game on the %s)\n", (unsigned long long) sec.frame, gameTop ? "top" : "bottom");
+	tallLive = true;
+	sec.mapShownIdx = 0;
+}
+
 /* The second screen's part of a frame, once the game's frame has run, in
  * this order: the map refresh, a logo-only game's screen copy, the Pinball
  * games' tall view (screens: how many there are now), the climb view (profile
  * climb), the HUD split, the fights' picture. (Was inline in game.c's frame loop.) */
 void second_step(int screens) {
 	trace("step %d %llu", screens, (unsigned long long) sec.frame);
+	if (jumped) jumped = false, hud_rewound();
 	map_refresh_step();
 	if (liveOnlyProf) live_view_step(liveOnlyProf);
 
@@ -1182,6 +1263,7 @@ void second_step(int screens) {
 		update_tall(&env);
 	}
 	if (sec.climbProf) update_climb();
+	if (gbTwinProf) update_gbtwin();
 	if (hud.hudProf) update_hud();
 	if (hud.combatProf) hud_combat_step();
 	trace_step_end();
@@ -1225,6 +1307,7 @@ int second_idle_picture(uint32_t** px, int* w, int* h, int* sub) {
 	if (!sec.hooks.logoLoad(&lg, &s)) return IDLE_NONE;
 	*sub = s;
 	bool big = lg.w > GBA_W * s || lg.h > GBA_H * s;
+	int lw = lg.w, lh = lg.h;
 	sec.hooks.logoFree(&lg);
 	if (big) return IDLE_NOPIC;
 	/* (hud.logoScale: the logo keeps its size as a level starts; at 2x a logo pixel of 1.5 is whole pixels) */
@@ -1232,11 +1315,13 @@ int second_idle_picture(uint32_t** px, int* w, int* h, int* sub) {
 	const typeof(lp->hud.logoScale)* sc = lp && lp->hud.logoBelow && lp->hud.logoScale.den && !lp->hud.logoScaleHud ? &lp->hud.logoScale : NULL;
 	bool twice = sc && s == 1;
 	if (twice) s = *sub = HUD_CW / GBA_W;
+	/* (logo.zoom: whole blocks, where the zoomed logo fits the picture) */
+	int zoom = lp && lp->logo.zoom > 1 && s == 1 && lw * lp->logo.zoom <= GBA_W && lh * lp->logo.zoom <= GBA_H ? lp->logo.zoom : 0;
 	int cw = GBA_W * s, ch = GBA_H * s;
 	uint32_t* pic = malloc((size_t) cw * ch * 4);
 	if (!pic) return IDLE_NOPIC;
 	for (int i = 0; i < cw * ch; ++i) pic[i] = second_idle_back();
-	logo_draw_scaled(pic, cw, ch, s, 0, LOGO_IDLE, sc ? sc->num : 1, sc ? sc->den : 1);
+	logo_draw_scaled(pic, cw, ch, s, 0, LOGO_IDLE, zoom ? zoom : sc ? sc->num : 1, zoom ? 1 : sc ? sc->den : 1);
 	*px = pic, *w = cw, *h = ch;
 	return twice ? IDLE_PIC_2X : IDLE_PIC;
 }

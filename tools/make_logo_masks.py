@@ -5,8 +5,14 @@ full-screen title picture rather than drawn on a layer of their own.
     GBADS_LOGO_DEBUG=1 build/host/harness THPS2.gba out logo.txt   # 'logo logo'
     (writes out/logo.png.fg.png: the exact title frame GBA DS renders)
     tools/make_logo_masks.py THPS2=THPS2-frame.png [SK8=SK8-frame.png] [THPS3=...] [AMW=...] [SAR=...] [CBJ=...]
+    tools/make_logo_masks.py AR6=T_L2.png  (Rainbow Six: Rogue Spear: BG2 at frame 500)
     tools/make_logo_masks.py MPTE=T_L1.png ...  (Mario Power Tennis: BG1 alone, see mpt)
     tools/make_logo_masks.py MGAE=T_L1.png MGAJ=T_L1.png  (Mario Golf: Advance Tour, the same: mpt)
+    tools/make_logo_masks.py DKE=AL4E.png DKD=AC5E.png DKJL=AL4J.png DKJD=AC5J.png  (DemiKids and
+        Devil Children: the title frame without its sprites, PUSH START: see dk)
+    tools/make_logo_masks.py YSCE=AY7E.png YSCP=AY7P.png RSD=AY8E.png RSDI=AY8E-index.png  (the
+        Yu-Gi-Oh! Sacred Cards and Reshef titles: GBADS_LOGO_DEBUG's .fg.png; RSDI from
+        tools/bg8_index.py AY8E 1300 3, see rsd)
     tools/make_logo_masks.py MMBN6GE=BR5E-index.png ...  (Mega Man Battle Network 6: BG1's
         palette indices from tools/bg8_index.py, see mmbn6)
 
@@ -389,6 +395,17 @@ def vr3(a):
     r, b = a[..., 0], a[..., 2]
     ys = np.mgrid[0:H, 0:W][0]
     return _from_edges((b >= r + 12) | (ys >= 44))
+
+
+def rga(a):
+    """Racing Gears Advance (USA, Europe): RACING GEARS ADVANCE in white
+    and orange with a dark brown outline, and the chequered flag behind it,
+    painted into the title picture over a night sky (blue at least 12 above
+    red); the strip of small lettering along the top (rows 0-15), the car
+    left of x 70 and everything below row 84 left out."""
+    r, b = a[..., 0], a[..., 2]
+    ys, xs = np.mgrid[0:H, 0:W]
+    return largest(_from_edges((b >= r + 12) | (ys < 16) | (ys > 84) | (xs < 70)))
 
 
 def gt3(a):
@@ -834,11 +851,343 @@ def apl(a):
     return np.isin(lab, [i + 1 for i, s in enumerate(sizes) if s >= 40])
 
 
+def gt1_jpn(a):
+    """Advance GTA (AG7J): crisp cutout of the Advance GTA emblem (y<56)
+    stopping cleanly at its dark outer outline, removing all white/light-grey
+    anti-aliased fringe from the white title background (GT1-1)."""
+    sub = a[:56, :]
+    # Background is pure white (255,255,255) plus light-grey outer halo (>140 neutral)
+    light = (sub[:, :, 0] > 140) & (sub[:, :, 1] > 140) & (sub[:, :, 2] > 140) & (
+        np.max(sub, axis=2) - np.min(sub, axis=2) < 30
+    )
+    # Flood-fill from the outer border of the y<56 strip
+    seed = np.zeros_like(light)
+    seed[0, :] = light[0, :]
+    seed[-1, :] = light[-1, :]
+    seed[:, 0] = light[:, 0]
+    seed[:, -1] = light[:, -1]
+    bg = ndimage.binary_propagation(seed, mask=light)
+    m = np.zeros((H, W), dtype=bool)
+    m[:56, :] = ~bg
+    return m
+
+
+def gt1(a):
+    """GT Advance Championship Racing (USA, Europe): yellow/silver GT ADVANCE
+    CHAMPIONSHIP RACING lettering over the car windshield/roof (GT1-1)."""
+    r, g, b = a[:, :, 0], a[:, :, 1], a[:, :, 2]
+    lum = (r * 77 + g * 150 + b * 29) >> 8
+    yy, xx = np.mgrid[:H, :W]
+    box = (xx >= 2) & (xx <= 145) & (yy >= 6) & (yy <= 54)
+    yellow = box & (r > 125) & (g > 125) & (r - b > 35) & (g - b > 35)
+    dark = box & (lum < 48)
+    dark &= ~((yy >= 34) & (yy <= 39) & ((xx < 14) | (xx > 135)))
+    lab, _ = ndimage.label(dark)
+    touch = np.unique(lab[ndimage.binary_dilation(yellow, iterations=2) & (lab > 0)])
+    outline = np.isin(lab, touch)
+    return ndimage.binary_fill_holes(outline | yellow) & box
+
+
+def sfa3(a):
+    """Street Fighter Alpha 3 (USA, Europe) and Street Fighter Zero 3 Upper (Japan): the lettering, the
+    3 and its arrow over the title's plain yellow (its backdrop, 0xFFCE18). Inside the outline the
+    yellow is the logo's own: the LPHA / ERO letters are holes in their black boxes that show it, so
+    they're kept (filled holes), as in the series' own logo. PRESS START and the copyright lines
+    (rows 114 on) are left out, and so is the (R) beside the arrow's tail: its ring would keep a
+    disc of the yellow (the largest part alone). The title softens the black outline into the
+    yellow with two darker yellows (0xAD9418, 0x635218): those go from the outside edge, and where
+    the yellow shows as a slit inside the black between the 3 and its arrow, it's painted black."""
+    def colour(*rgbs):
+        return np.logical_or.reduce([(a == rgb).all(axis=2) for rgb in rgbs])
+    bg = colour((0xFF, 0xCE, 0x18))
+    soft = colour((0xFF, 0xCE, 0x18), (0xAD, 0x94, 0x18), (0x63, 0x52, 0x18))
+    letters = np.zeros((H, W), bool)
+    letters[48:72, :150] = True
+    soft &= ~letters
+    bg[114:] = True
+    logo = largest(_from_edges(bg))
+    while True:
+        rim = logo & soft & ndimage.binary_dilation(~logo, np.ones((3, 3)))
+        if not rim.any():
+            break
+        logo &= ~rim
+    logo = largest(logo)
+    return logo, np.where(logo & soft, 0, -1)
+
+
+def ar6(a):
+    """Tom Clancy's Rainbow Six: Rogue Spear (USA, Europe: the same title): the lettering painted
+    into the title picture with the soldier and the sky. ROGUE SPEAR: its white letters and,
+    within 4 pixels of them, their black and red outlines, with the small gaps left inside
+    filled (the letters' counters); the red crosshair with the black touching it; RAINBOW SIX's
+    red with its outline; Tom Clancy's white with its outline. The soldier's white suit left of
+    the R and the gun below the lettering stay out."""
+    r, g, b = a[..., 0], a[..., 1], a[..., 2]
+    mx, mn = a.max(axis=2), a.min(axis=2)
+    ys, xs = np.mgrid[0:H, 0:W]
+    red = (r > 140) & (g < 90) & (b < 90)
+    dark = mx < 70
+    white = mn > 200
+    box = (ys >= 48) & (ys <= 108) & (xs >= 42)
+    let = white & box & (xs >= 44)
+    rs = let | (ndimage.binary_dilation(let, iterations=4) & (dark | red))
+    lab, n = ndimage.label(~rs)
+    sizes = ndimage.sum(~rs, lab, range(1, n + 1))
+    for i, sz in enumerate(sizes):
+        if sz < 60:
+            rs |= lab == (i + 1)
+    cross = red & (xs < 70)
+    cross = largest(ndimage.binary_dilation(cross, iterations=1) & (red | dark)) | cross
+    rb = (ys >= 42) & (ys <= 62) & (xs >= 68) & (xs <= 145)
+    rbm = ndimage.binary_dilation(red & rb, iterations=1) & (red | dark) & rb
+    tc = (ys >= 32) & (ys <= 46) & (xs >= 76) & (xs <= 145)
+    tcm = ndimage.binary_dilation(white & tc, iterations=1) & (white | dark | (mn > 150)) & tc
+    return rs | cross | rbm | tcm
+
+
+def _dk_grow(seed, into, steps):
+    """seed grown up to `steps` pixels (8-connected) through `into` pixels"""
+    m = seed.copy()
+    for _ in range(steps):
+        m |= ndimage.binary_dilation(m, np.ones((3, 3))) & into
+    return m
+
+
+def _dk_small_holes(m, most):
+    lab, n = ndimage.label(~m)
+    sizes = ndimage.sum(~m, lab, range(1, n + 1))
+    for i, sz in enumerate(sizes):
+        if sz <= most:
+            m |= lab == (i + 1)
+    return m
+
+
+def dk(a):
+    """DemiKids (Light and Dark Version, USA: the same title but for the sphere's colour): the title
+    picture's DemiKids lettering (its orange-to-yellow letters and their dark outline, without the
+    red kanji above Kids), the sphere below it with its "Light Version" / "Dark Version" lettering
+    across it, the lettering moved down to sit directly above the version's, over the sphere's top
+    (the owner's request, Dec 17, 2026): drawn by the mask itself there (patchAt / patchRgb), from
+    the title picture. The sphere is a circle centred at 118.7, 93, radius 38.2 (measured on both
+    releases' title), its rim pixels kept only where they're the sphere's own red, blue or grey."""
+    r, g, b = a[..., 0], a[..., 1], a[..., 2]
+    mx, mn = a.max(axis=2), a.min(axis=2)
+    ys, xs = np.mgrid[0:H, 0:W]
+    luma = (r * 3 + g * 6 + b) // 10
+    warm = (r >= 0xA0) & (b < 0x50) & (g >= 0x40)
+
+    def lettering(box, grow=0):
+        fill = warm & box
+        o1 = ndimage.binary_dilation(fill, iterations=1) & (luma < 120) & box
+        o2 = ndimage.binary_dilation(fill | o1, iterations=1) & (mx < 0x50) & box
+        m = fill | o1 | o2
+        if grow:  # the version's thicker outline, shaded: up to `grow` pixels of darker colours
+            m |= _dk_grow(fill, (luma < 130) & (mx - mn < 100) & box, grow)  # (not the sphere's own dark red or blue)
+        return _dk_small_holes(m, 4)
+
+    name = lettering(ys < 52)
+    vbox = (ys >= 78) & (ys <= 104) & (xs >= 60) & (xs <= 170)  # (the boy's hair from 172 on, Light)
+    version = largest_n(lettering(vbox, 2), 40)
+    d = np.hypot(xs - 118.7, ys - 93.0)
+    sphere = (r - np.maximum(g, b) > 50) | (b - np.maximum(r, g) > 60) | ((mx - mn < 40) & (mx >= 0x70) & (mx <= 0xE0))
+    disc = (d <= 38.2) & ((d <= 36.5) | sphere)
+    vy = np.nonzero(version.any(axis=1))[0].min()
+    ny = np.nonzero(name.any(axis=1))[0].max()
+    dy = vy - 1 - ny
+    patch = np.full((H, W), -1, dtype=np.int64)
+    py, px = np.nonzero(name)
+    rgb = (a[..., 0] << 16) | (a[..., 1] << 8) | a[..., 2]
+    patch[py + dy, px] = rgb[py, px]
+    mask = disc | version | (patch >= 0)
+    return mask, patch
+
+
+def largest_n(m, least):
+    """the parts of m (8-connected) of `least` pixels or more"""
+    lab, n = ndimage.label(m, np.ones((3, 3)))
+    sizes = ndimage.sum(m, lab, range(1, n + 1))
+    keep = np.zeros_like(m)
+    for i, sz in enumerate(sizes):
+        if sz >= least:
+            keep |= lab == (i + 1)
+    return keep
+
+
+def dk_jpn(a, light=True):
+    """Shin Megami Tensei: Devil Children, Hikari no Sho and Yami no Sho (Japan): the title picture's
+    gold katakana (デビルチルドレン) with their thick black outline, and below them, where the title has
+    them, the book's name (光の書 in black with a white outline, 闇の書 in white with a black one);
+    not the red 真・女神転生 above, the wings or the emblem between (the owner's request, Dec 17, 2026), the
+    book's name moved up to sit just under the katakana."""
+    r, g, b = a[..., 0], a[..., 1], a[..., 2]
+    mx, mn = a.max(axis=2), a.min(axis=2)
+    ys, xs = np.mgrid[0:H, 0:W]
+    warm = (r >= 0xA0) & (b < 0x60) & (g >= 0x40)
+    kbox = (ys >= 28) & (ys <= 74) & (xs >= 50) & (xs <= 190)
+    fill = largest_n(warm & kbox, 30)
+    kata = _dk_small_holes(_dk_grow(fill, (mx < 0x60) & kbox, 4), 6)
+    bbox = (ys >= 95) & (ys <= 132) & (xs >= 76) & (xs <= 168)  # (the emblem above ends at row 94)
+    dark = (mx < 0x50) & bbox
+    lab, n = ndimage.label(dark, np.ones((3, 3)))
+    for i in range(1, n + 1):
+        part = lab == i
+        pys, pxs = np.nonzero(part)
+        if pxs.min() <= 77 or pxs.max() >= 167 or len(pxs) < 4:  # the silhouettes beside it
+            dark &= ~part
+    if light:
+        # 光の書: black letters, their white outline (up to 2 pixels out, the light ones)
+        book = dark | (_dk_grow(dark, bbox, 2) & (mn >= 0xB8))
+    else:
+        # 闇の書: grey-white letters inside a thick black outline: what the black encloses, but the
+        # background's lilac showing through a letter's counter
+        filled = ndimage.binary_fill_holes(ndimage.binary_closing(dark, np.ones((3, 3)), iterations=2)) & bbox
+        book = dark | (filled & ((b - r) < 25))
+    book = largest_n(_dk_small_holes(book, 6), 40)
+    # the book's name moved up to sit just under the katakana (the owner's request, Dec 17, 2026: the
+    # emblem between them is left out, so the gap closes), drawn by the mask there
+    dy = np.nonzero(kata.any(axis=1))[0].max() + 2 - np.nonzero(book.any(axis=1))[0].min()
+    patch = np.full((H, W), -1, dtype=np.int64)
+    py, px = np.nonzero(book)
+    rgb = (a[..., 0] << 16) | (a[..., 1] << 8) | a[..., 2]
+    patch[py + dy, px] = rgb[py, px]
+    return kata | (patch >= 0), patch
+
+
+def _keep_big(m, least):
+    lab, n = ndimage.label(m)
+    if not n:
+        return m
+    sizes = ndimage.sum(m, lab, range(1, n + 1))
+    return np.isin(lab, [i + 1 for i, s in enumerate(sizes) if s >= least])
+
+
+def _outside(bg, box):
+    """Within box (x0, y0, x1, y1): what isn't reached from the box's edges
+    through `bg` pixels (4-connected, so a wall touching only at corners
+    holds)."""
+    x0, y0, x1, y1 = box
+    sub = np.ones((y1 - y0 + 2, x1 - x0 + 2), bool)
+    sub[1:-1, 1:-1] = bg[y0:y1, x0:x1]
+    lab, _ = ndimage.label(sub)
+    m = np.zeros((H, W), bool)
+    m[y0:y1, x0:x1] = (lab != lab[0, 0])[1:-1, 1:-1]
+    return m
+
+
+def _walled(wall, box, grow=0):
+    """Within box: the pixels a wall of `wall` pixels (made `grow` thicker to
+    close its gaps) shuts off from the box's edges, and the wall itself."""
+    x0, y0, x1, y1 = box
+    sub = np.zeros((y1 - y0 + 2, x1 - x0 + 2), bool)
+    sub[1:-1, 1:-1] = wall[y0:y1, x0:x1]
+    bar = ndimage.binary_dilation(sub, iterations=grow) if grow else sub
+    lab, _ = ndimage.label(~bar)
+    out = lab == lab[0, 0]
+    if grow:
+        out = ndimage.binary_dilation(out, iterations=grow) & ~sub
+    m = np.zeros((H, W), bool)
+    m[y0:y1, x0:x1] = (~out)[1:-1, 1:-1]
+    return m
+
+
+def ysc(a):
+    """Yu-Gi-Oh! The Sacred Cards (USA: YSCE; Europe: YSCP): the lettering
+    alone, the owner's wish of Dec 19 (YSC-5). YU-GI-OH! (black-edged
+    letters in a thin orange-yellow outline) is what the title's background
+    doesn't reach: the red kanji behind it, the orange glow, the purple-grey
+    and beige stone, flooded from the box's edges, then its outline put
+    back; THE SACRED CARDS is its cream letters with the thick textured
+    brown outline round them (up to 4 pixels out), the stone showing
+    through it taken away."""
+    r, g, b = a[..., 0], a[..., 1], a[..., 2]
+    red = (r > 120) & (g < 70) & (b < 70)
+    orange = (r > 200) & (g < 150) & (b < 90) & (r - g > 90)
+    stone = (b >= g) & (b >= r - 30) & (r > 70)
+    beige = (r > 150) & (r - b < 75) & (g > 120) & (np.minimum(np.minimum(r, g), b) < 225) & (r - b > 20)
+    ygo = _outside(red | orange | stone | beige, (58, 18, 188, 57)) & ~((r > 150) & (g < 60) & (b < 70))
+    ygo = _keep_big(ygo, 60)
+    ygo |= ndimage.binary_dilation(ygo, iterations=1) & orange & (g > 60)
+    cream = (r > 235) & (g > 195) & (b > 150)
+    brown = (r - b >= 45) & (r < 215) & (r > 50) & ~cream
+    dark = (r < 60) & (g < 50) & (b < 40)
+    box = np.zeros((H, W), bool)
+    box[60:108, 8:234] = True
+    letters = _keep_big(cream & box, 15)
+    words = ndimage.binary_fill_holes(ndimage.binary_dilation(letters, iterations=4) & (brown | cream | dark) & box)
+    words = _keep_big(_keep_big(words, 40) & ~((b >= r - 10) & (r > 40) & (r < 200)), 40)
+    return ygo | words
+
+
+def ysc_jpn(a):
+    """Yu-Gi-Oh! Duel Monsters 7: Kettou Toshi Densetsu (Japan: YSCJ): the
+    lettering alone, as YSC-5 asks of the USA and Europe titles: YU-GI-OH!,
+    遊戯王 with its white outline, 決闘都市伝説 with its red flames, The
+    Duelcity Legend, デュエルモンスターズ, the 7 (its red shading, not the
+    stone seen inside it) and the (R); about a pixel of the black outline
+    round them, no stone or purple sky. Painted on the stone in its colours,
+    so the outline is a stencil, tools/logo_stencils/ysc_jpn.png: drawn on
+    the title frame itself (frame 1300, as GBADS_LOGO_DEBUG renders it),
+    1:1, the owner's approval of Dec 19 2026. Only its outline is used; the
+    pixels are the title's. The frame isn't read."""
+    return np.asarray(Image.open(os.path.join(ROOT, "tools", "logo_stencils", "ysc_jpn.png")).convert("L")) > 127
+
+
+def rsd_jpn(a):
+    """Yu-Gi-Oh! Duel Monsters 8: Hametsu no Daijashin (Japan: RSDJ): the
+    lettering alone, as RSD-4 asks of the USA and Europe titles: YU-GI-OH!,
+    遊戯王 with its white outline, デュエルモンスターズ with its navy outline,
+    破滅の大邪神 (fire-coloured, white-rimmed), Reshef of Destruction, the
+    blue 8 and the (R); no globe, flames or ring behind them, and the globe
+    seen between the strokes left out. Painted on the picture in its
+    colours (the globe's whites are the katakana's), so the outline is a
+    stencil, tools/logo_stencils/rsd_jpn.png: drawn on the title frame
+    itself (frame 1300, as GBADS_LOGO_DEBUG renders it), 1:1, the owner's
+    approval of Dec 19 2026. Only its outline is used; the pixels are the
+    title's. The frame isn't read."""
+    return np.asarray(Image.open(os.path.join(ROOT, "tools", "logo_stencils", "rsd_jpn.png")).convert("L")) > 127
+
+def rsd(a):
+    """Yu-Gi-Oh! Reshef of Destruction (USA and Europe: RSD, the USA frame;
+    Europe's lettering is in the same place): the lettering alone, the
+    owner's wishes of Dec 19 (RSD-4). YU-GI-OH! is what its yellow outline
+    shuts in (the red kanji behind it left out). RESHEF OF DESTRUCTION is
+    found near what its white outline (and DESTRUCTION's yellow) shuts in,
+    the outline made a pixel thicker to close its gaps, but by the title
+    picture's palette indices (it's one 256-colour layer, BG3: RSDI, from
+    tools/bg8_index.py ROM 1300 3): the letters, their outline and their
+    flames use indices 160 and up, the picture behind them and seen through
+    the letters' own gaps (inside R, O, D...) lower ones. Pieces with no
+    white outline (the kanji's underside) are dropped, and specks of 3
+    pixels or fewer inside a letter are kept as the letter's."""
+    if "RSDI" not in FRAMES:
+        sys.exit("RSD needs RSDI=<the title's BG3 indices, tools/bg8_index.py ROM 1300 3 OUT.png> too")
+    idx = FRAMES["RSDI"][..., 0]
+    r, g, b = a[..., 0], a[..., 1], a[..., 2]
+    yellow = (r > 180) & (g > 140) & (b < 150) & (r - b > 70)
+    white = (r > 200) & (g > 200) & (b > 180)
+    ygo = _keep_big(_walled(yellow, (56, 8, 188, 48)), 30)
+    walled = _keep_big(_walled(white | yellow, (0, 44, 240, 120), grow=1), 30)
+    lit = np.minimum(np.minimum(r, g), b) > 180
+    thick = ndimage.binary_dilation(ndimage.binary_erosion(lit, iterations=1), iterations=2)
+    thick[:44] = False
+    walled = _keep_big(walled & ~thick, 30)
+    words = (idx >= 160) & ndimage.binary_dilation(walled, iterations=3)
+    words[:44] = False
+    holes = ndimage.binary_fill_holes(words) & ~words
+    lab, n = ndimage.label(holes)
+    if n:
+        sizes = ndimage.sum(holes, lab, range(1, n + 1))
+        words |= np.isin(lab, [i + 1 for i, sz in enumerate(sizes) if sz <= 3])
+    words = _keep_big(words, 12)
+    lab, n = ndimage.label(words)
+    words = np.isin(lab, [i for i in range(1, n + 1) if (white & (lab == i)).sum() >= 5])
+    return ygo | words
+
 MASKS = (("THPS2", thps2), ("SK8", sk8), ("THPS3", thps3), ("DBZ", dbz),
          ("GS2E", gs2), ("GS2D", gs2_dial), ("GS2F", gs2_dial), ("GS2I", gs2), ("GS2S", gs2_dial),
          ("GS2J", gs2), ("CNK", cnk), ("CNKJ", cnk_jpn),
          ("DBZ2", dbz2), ("DBZ2J", dbz2_jpn), ("BF", bf),
-         ("VR3", vr3), ("VR3J", vr3), ("GT3", gt3), ("GT3J", gt3_jpn),
+         ("VR3", vr3), ("VR3J", vr3), ("GT1", gt1), ("GT1J", gt1_jpn), ("GT3", gt3), ("GT3J", gt3_jpn),
          ("NFO", nfo), ("NFOP", nfo_eur), ("AMW", amw), ("ER", er),
          ("MVDK", mvdk), ("MVDKJ", mvdk_jpn), ("BGD", bgd), ("RS", rs), ("SAR", sar), ("CRV", crv),
          ("M12", m12), ("CBJ", cbj), ("CBJJ", cbj_jpn),
@@ -848,7 +1197,14 @@ MASKS = (("THPS2", thps2), ("SK8", sk8), ("THPS3", thps3), ("DBZ", dbz),
          ("MGAE", mpt), ("MGAJ", mpt),
          ("MMBN6GE", mmbn6), ("MMBN6FE", mmbn6), ("MMBN6GP", mmbn6), ("MMBN6FP", mmbn6),
          ("MMBN6GJ", mmbn6), ("MMBN6FJ", mmbn6),
-         ("A2T", a2t), ("BP8", bp8), ("BOFD", bofd), ("AH6", ah6), ("APL", apl))
+         ("A2T", a2t), ("BP8", bp8), ("BOFD", bofd), ("AH6", ah6), ("APL", apl),
+         ("SFA3E", sfa3), ("SFA3P", sfa3), ("SFA3J", sfa3), ("RGA", rga),
+         ("AR6", ar6),
+         ("DKE", dk), ("DKD", dk), ("DKJL", dk_jpn), ("DKJD", lambda a: dk_jpn(a, light=False)),
+         ("YSCJ", ysc_jpn), ("RSDJ", rsd_jpn),
+         ("YSCE", ysc), ("YSCP", ysc), ("RSD", rsd))
+# frames some masks read beside their own (FRAMES), not masks themselves
+INPUTS = ("RSDI",)
 
 
 def runs(mask):
@@ -885,7 +1241,7 @@ def existing_blocks(path):
 
 def main():
     given = dict(arg.split("=", 1) for arg in sys.argv[1:] if "=" in arg)
-    if not given or len(given) != len(sys.argv) - 1 or any(n not in dict(MASKS) for n in given):
+    if not given or len(given) != len(sys.argv) - 1 or any(n not in dict(MASKS) and n not in INPUTS for n in given):
         sys.exit(__doc__)
     out = os.path.join(ROOT, "src", "logo_masks.c")
     old = existing_blocks(out)

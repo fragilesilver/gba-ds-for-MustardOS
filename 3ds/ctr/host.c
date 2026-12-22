@@ -339,6 +339,16 @@ static void* writer_main(void* arg) {
 	return NULL;
 }
 
+/* The calling thread `steps` above where it is (a lower number): the emulation thread of the Frame Buffer option, made a step below the
+ * game's thread, shares its core with armGBA's render worker, a step above it, which spins while it waits for it. */
+void host_thread_raise(const char* what, int steps) {
+	if (steps <= 0 || !isNew3ds()) return;
+	s32 priority = 0x30;
+	svcGetThreadPriority(&priority, CUR_THREAD_HANDLE);
+	Result rc = svcSetThreadPriority(CUR_THREAD_HANDLE, priority - steps);
+	logLine("%s: priority %d, %d step(s) higher (%08lX)", what, (int) (priority - steps), steps, (unsigned long) rc);
+}
+
 static bool linesFirst;
 static int captureSteps;
 
@@ -704,6 +714,11 @@ void host_next_thread_core(int core) {
 	nextCore = core;
 }
 
+static bool nextLevel;
+void host_next_thread_level(void) {
+	nextLevel = true;
+}
+
 int host_capture_core(void) {
 	return captureCore >= 0 ? captureCore : HOST_CORE_AUTO;
 }
@@ -896,9 +911,9 @@ void host_threads_describe(char* out, size_t n) {
 }
 
 /* pthread_create for the app's threads (the build names it in place of the
- * C library's): on the side core, a step below the game, with room on the
- * stack for an emulator. libctru's pthread_t is its Thread, so pthread_join
- * works on these. */
+ * C library's): on the side core, a step below the game (at its level after
+ * host_next_thread_level), with room on the stack for an emulator. libctru's
+ * pthread_t is its Thread, so pthread_join works on these. */
 struct start {
 	void* (*fn)(void*);
 	void* arg;
@@ -912,6 +927,8 @@ static void start_main(void* p) {
 }
 
 int host_pthread_create(pthread_t* thread, const pthread_attr_t* attr, void* (*fn)(void*), void* arg) {
+	const bool level = nextLevel;
+	nextLevel = false;
 	/* (a thread that only writes lines asks for a small stack: armGBA with a 32 MiB game has under a MiB of heap) */
 	size_t stack = 256 * 1024;
 	if (attr && pthread_attr_getstacksize(attr, &stack) != 0) stack = 256 * 1024;
@@ -924,17 +941,18 @@ int host_pthread_create(pthread_t* thread, const pthread_attr_t* attr, void* (*f
 	svcGetThreadPriority(&priority, CUR_THREAD_HANDLE);
 	int core = nextCore != HOST_CORE_AUTO && isNew3ds() ? nextCore : host_side_core();
 	nextCore = HOST_CORE_AUTO;
+	if (!level) ++priority;
 	core_ready(core);
 	const char* name = nextName ? nextName : "thread";
 	nextName = name;
-	Thread t = threadCreate(start_main, s, stack, priority + 1, core, false);
+	Thread t = threadCreate(start_main, s, stack, priority, core, false);
 	if (!t && core != host_side_core()) {
 		nextName = name;
-		t = threadCreate(start_main, s, stack, priority + 1, core = host_side_core(), false);
+		t = threadCreate(start_main, s, stack, priority, core = host_side_core(), false);
 	}
 	if (!t && core != -2) {
 		nextName = name;
-		t = threadCreate(start_main, s, stack, priority + 1, core = -2, false);
+		t = threadCreate(start_main, s, stack, priority, core = -2, false);
 	}
 	logLine("thread %p: %s (core %d asked)", (void*) fn, t ? "made" : "not made", core);
 	host_mem_note("a thread");

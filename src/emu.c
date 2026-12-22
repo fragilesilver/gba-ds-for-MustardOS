@@ -4,6 +4,7 @@
 #include <mgba/internal/gba/gba.h>
 #include <mgba/internal/gb/gb.h>
 #include <mgba/internal/gb/mbc.h>
+#include <mgba/internal/gb/serialize.h>
 #include <mgba/internal/gba/renderers/video-software.h>
 #include <mgba/internal/gba/cheats.h>
 #include <mgba/internal/gba/bios.h>
@@ -590,7 +591,7 @@ static struct GBALuminanceSource luxSource ={ .sample = lux_sample, .readLuminan
  * the hidden copies' games sit still. The value is mGBA's own: the cartridge reads its top
  * bits (a 12-bit sample, 0x700 at rest, 2^21 to a count). Only the game being played is given
  * anything (src/ww_twisted.inc). */
-typedef struct { struct mRotationSource d; int32_t value; } EmuGyro;
+typedef struct { struct mRotationSource d; int32_t value, tiltX, tiltY; } EmuGyro;
 static int32_t gyro_read_z(struct mRotationSource* s) {
 	return ((EmuGyro*) s)->value;
 }
@@ -600,6 +601,26 @@ static int32_t gyro_read_tilt(struct mRotationSource* s) {
 }
 void emu_set_gyro(Emu* e, int32_t value) {
 	if (e->gyro) ((EmuGyro*) e->gyro)->value = value;
+}
+/* (GB-17) A Game Boy cartridge's tilt sensor (MBC7: Kirby Tilt 'n' Tumble): every Game Boy core has a
+ * source that reads what emu_set_tilt last gave it, level (0) until then, so the hidden copies' games
+ * sit level. The values are counts of the cartridge's sample (0x81D0 level, about 0x70 to the earth's
+ * pull): x the right edge down, y the top edge down (away from the player). */
+static int32_t tilt_read_x(struct mRotationSource* s) {
+	return ((EmuGyro*) s)->tiltX;
+}
+static int32_t tilt_read_y(struct mRotationSource* s) {
+	return ((EmuGyro*) s)->tiltY;
+}
+void emu_set_tilt(Emu* e, int x, int y) {
+	if (!e->gyro || e->platform != mPLATFORM_GB) return;
+	/* (mGBA's MBC7 reads 0x81D0 minus (value >> 21); Kirby Tilt 'n' Tumble rolls right as X reads
+	 * less and up the screen as Y reads more) */
+	((EmuGyro*) e->gyro)->tiltX = (int32_t) ((uint32_t) x << 21);
+	((EmuGyro*) e->gyro)->tiltY = -(int32_t) ((uint32_t) y << 21);
+}
+bool emu_gb_tilt(const Emu* e) {
+	return e && e->platform == mPLATFORM_GB && e->gbTilt;
 }
 
 static void gb_border_snapshot(Emu* e);
@@ -629,6 +650,7 @@ bool emu_open(Emu* e, const char* romPath, const char* savePath, bool audio) {
 			e->gbKind = h[0x143] == 0xC0 ? 2 : h[0x143] == 0x80 ? 1 : 0;
 			sgbHeader = h[0x146] == 0x03 && h[0x143] != 0xC0;
 			e->gbSgbHeader = sgbHeader;
+			e->gbTilt = h[0x147] == 0x22; /* (GB-17: MBC7, the cartridge with a tilt sensor) */
 		}
 	}
 	mCoreInitConfig(e->core, NULL);
@@ -703,6 +725,14 @@ bool emu_open(Emu* e, const char* romPath, const char* savePath, bool audio) {
 		if (g) {
 			g->d.readGyroZ = gyro_read_z;
 			g->d.readTiltX = g->d.readTiltY = gyro_read_tilt;
+			e->gyro = g;
+			e->core->setPeripheral(e->core, mPERIPH_ROTATION, &g->d);
+		}
+	} else if (e->platform == mPLATFORM_GB) {
+		EmuGyro* g = calloc(1, sizeof(*g)); /* (GB-17: the tilt sensor, level until emu_set_tilt) */
+		if (g) {
+			g->d.readGyroZ = gyro_read_z;
+			g->d.readTiltX = tilt_read_x, g->d.readTiltY = tilt_read_y;
 			e->gyro = g;
 			e->core->setPeripheral(e->core, mPERIPH_ROTATION, &g->d);
 		}
@@ -989,6 +1019,40 @@ bool emu_state_patch32(Emu* e, void* state, uint32_t addr, uint32_t orig, uint32
 	memcpy(&was, p, 4);
 	if (was != orig) return false;
 	memcpy(p, &word, 4);
+	return true;
+}
+
+/* (GB-18) A Game Boy game's state with parts of another state of the same game: `into` takes from `from`
+ * its VRAM (both banks) and colour palettes when vram is set, and the RAM ranges (work RAM, a bank of it
+ * given as GB_BANK, or HRAM). False for anything but a Game Boy core, or a range outside that RAM. */
+bool emu_gb_state_keep(Emu* e, void* into, const void* from, bool vram, const EmuGbRange* ram, int n) {
+	if (!e || e->platform != mPLATFORM_GB) return false;
+	struct GBSerializedState* to = into;
+	const struct GBSerializedState* fr = from;
+	if (vram) {
+		memcpy(to->vram, fr->vram, sizeof(to->vram));
+		memcpy(to->video.palette, fr->video.palette, sizeof(to->video.palette));
+	}
+	for (int i = 0; i < n; ++i) {
+		uint32_t a = ram[i].addr & 0xFFFF, len = ram[i].len;
+		int bank = ram[i].addr > 0xFFFF ? (int) ((ram[i].addr >> 16) & 0xFF) - 1 : -1;
+		size_t off;
+		uint8_t* d;
+		const uint8_t* sp;
+		if (a >= 0xC000 && a + len <= 0xD000) {
+			off = a - 0xC000, d = to->wram, sp = fr->wram;
+		} else if (a >= 0xD000 && a + len <= 0xE000) {
+			if (bank < 0) bank = to->memory.wramCurrentBank;
+			if (bank < 1) bank = 1;
+			off = (size_t) bank * 0x1000 + (a - 0xD000), d = to->wram, sp = fr->wram;
+			if (off + len > sizeof(to->wram)) return false;
+		} else if (a >= 0xFF80 && a + len <= 0xFFFF) {
+			off = a - 0xFF80, d = to->hram, sp = fr->hram;
+		} else {
+			return false;
+		}
+		memcpy(d + off, sp + off, len);
+	}
 	return true;
 }
 
@@ -1420,20 +1484,33 @@ void* emu_state_file_get_extra(Emu* e, const char* path, size_t* n) {
 	return out;
 }
 
+/* (GB-16) A Game Boy game's address is its own 16-bit one; above 0xFFFF it names a bank too
+ * (GB_BANK in emu.h: the bank + 1 in bits 16 to 23), the same address in that bank whichever
+ * the game has switched in (mGBA's segment). A GBA address is as it is. */
+static inline int mem_seg(const Emu* e, uint32_t* a) {
+	if (e->platform != mPLATFORM_GB || *a <= 0xFFFF) return -1;
+	int seg = (int) ((*a >> 16) & 0xFF) - 1;
+	*a &= 0xFFFF;
+	return seg;
+}
 uint8_t emu_read8(Emu* e, uint32_t a) {
-	return e->core->rawRead8(e->core, a, -1);
+	int seg = mem_seg(e, &a);
+	return e->core->rawRead8(e->core, a, seg);
 }
 void emu_write8(Emu* e, uint32_t a, uint8_t v) {
 	rom_write_check(e, a);
-	e->core->rawWrite8(e->core, a, -1, v);
+	int seg = mem_seg(e, &a);
+	e->core->rawWrite8(e->core, a, seg, v);
 }
 void emu_write16(Emu* e, uint32_t a, uint16_t v) {
 	rom_write_check(e, a);
-	e->core->rawWrite16(e->core, a, -1, v);
+	int seg = mem_seg(e, &a);
+	e->core->rawWrite16(e->core, a, seg, v);
 }
 void emu_write32(Emu* e, uint32_t a, uint32_t v) {
 	rom_write_check(e, a);
-	e->core->rawWrite32(e->core, a, -1, v);
+	int seg = mem_seg(e, &a);
+	e->core->rawWrite32(e->core, a, seg, v);
 }
 uint32_t emu_pc(Emu* e) {
 	struct GBA* gba = gba_of(e);
@@ -1441,10 +1518,12 @@ uint32_t emu_pc(Emu* e) {
 }
 
 uint16_t emu_read16(Emu* e, uint32_t a) {
-	return e->core->rawRead16(e->core, a, -1);
+	int seg = mem_seg(e, &a);
+	return e->core->rawRead16(e->core, a, seg);
 }
 uint32_t emu_read32(Emu* e, uint32_t a) {
-	return e->core->rawRead32(e->core, a, -1);
+	int seg = mem_seg(e, &a);
+	return e->core->rawRead32(e->core, a, seg);
 }
 
 static bool has_ext(const char* name, const char* const* exts) {
@@ -1519,14 +1598,21 @@ bool emu_rom_code(const uint8_t* h, size_t n, char code[5]) {
 	}
 	/* A Game Boy game has no 4-letter code the GBA way (many have none), so it gets one of its own:
 	 * "g" (plain Game Boy) or "c" (works on the Game Boy Color), then 3 base-36 digits of a hash of
-	 * the header from the title to the checksums. Lower case, so it never equals a GBA game's code
-	 * (those are capitals and digits) and no profile is found for it. */
-	uint32_t x = 2166136261u;
-	for (size_t i = 0x134; i < 0x150; ++i) x = (x ^ h[i]) * 16777619u;
-	x %= 46656u;
+	 * the header from the title to the checksums (its id, tools/gb_code.py). Lower case, so it never
+	 * equals a GBA game's code (those are capitals and digits). (GB-15) A Game Boy game with a profile
+	 * claims its code with its id (profile_gb_claim): another header that comes to the same code is
+	 * hashed again until its code is no profile's, so it never picks up another game's profile. */
+	uint32_t id = 2166136261u;
+	for (size_t i = 0x134; i < 0x150; ++i) id = (id ^ h[i]) * 16777619u;
 	static const char d[] = "0123456789abcdefghijklmnopqrstuvwxyz";
-	code[0] = h[0x143] & 0x80 ? 'c' : 'g';
-	code[1] = d[x / 1296], code[2] = d[x / 36 % 36], code[3] = d[x % 36], code[4] = 0;
+	uint32_t x = id;
+	for (int round = 0; round < 16; ++round) {
+		uint32_t v = x % 46656u;
+		code[0] = h[0x143] & 0x80 ? 'c' : 'g';
+		code[1] = d[v / 1296], code[2] = d[v / 36 % 36], code[3] = d[v % 36], code[4] = 0;
+		if (profile_gb_claim(code, id) >= 0) break; /* (free, or this game's own) */
+		x = (x ^ (uint32_t) round ^ 0x9E3779B9u) * 16777619u; /* (claimed by another game: hashed again) */
+	}
 	return true;
 }
 
@@ -1667,7 +1753,9 @@ static bool hidden(const HideSlot* s, const struct GBAObj* obj) {
 		if (x >= r->x0 && x <= r->x1 && y >= r->y0 && y <= r->y1 && tile >= r->tileMin && tile <= r->tileMax &&
 		    (r->prio < 0 || prio == r->prio) && (!r->palMask || (r->palMask >> pal & 1)) &&
 		    (!r->tagged || (!GBAObjAttributesAIsTransformed(obj->a) && (obj->b & r->tagged))) &&
-		    (!r->shapes || (r->shapes >> (GBAObjAttributesAGetShape(obj->a) * 4 + GBAObjAttributesBGetSize(obj->b)) & 1))) {
+		    (!r->shapes || (r->shapes >> (GBAObjAttributesAGetShape(obj->a) * 4 + GBAObjAttributesBGetSize(obj->b)) & 1)) &&
+		    (!r->modes || (r->modes >> GBAObjAttributesAGetMode(obj->a) & 1)) &&
+		    (!r->plain || !GBAObjAttributesAIsTransformed(obj->a))) {
 			return !s->keepOnly;
 		}
 	}
@@ -1731,6 +1819,41 @@ static const struct GBAVideoRenderer* placeRenderer;
 static uint8_t placeHow[128];
 static uint16_t placeAB[128][2];
 
+/* emu_hud_slide: while the anchor sprite (its rule's box) is left of x, the HUD renderer draws the group's sprites
+ * that much further right, so a map the game slides in from off the screen's left edge is drawn whole */
+static struct {
+	bool on, found;
+	const struct GBAVideoRenderer* renderer; /* the HUD's */
+	SpriteRule anchor, group;
+	int x, dx, w;
+} slide;
+static bool obj_in_rule(const SpriteRule* r, const struct GBAObj* obj) {
+	int x = (int) ((uint32_t) GBAObjAttributesBGetX(obj->b) << 23) >> 23, y = GBAObjAttributesAGetY(obj->a);
+	if (y >= 160) y -= 256;
+	int tile = GBAObjAttributesCGetTile(obj->c), prio = GBAObjAttributesCGetPriority(obj->c),
+	    pal = GBAObjAttributesCGetPalette(obj->c);
+	return x >= r->x0 && x <= r->x1 && y >= r->y0 && y <= r->y1 && tile >= r->tileMin && tile <= r->tileMax &&
+	       (r->prio < 0 || prio == r->prio) && (!r->palMask || (r->palMask >> pal & 1)) &&
+	       (!r->shapes || (r->shapes >> (GBAObjAttributesAGetShape(obj->a) * 4 + GBAObjAttributesBGetSize(obj->b)) & 1)) &&
+	       (!r->modes || (r->modes >> GBAObjAttributesAGetMode(obj->a) & 1)) &&
+	       (!r->plain || !GBAObjAttributesAIsTransformed(obj->a));
+}
+static void slide_table(const struct GBAObj* table, struct GBAObj* out) {
+	slide.found = false, slide.dx = 0;
+	for (int i = 0; i < 128 && !slide.found; ++i) {
+		if (GBAObjAttributesAIsDisable(table[i].a) && !GBAObjAttributesAIsTransformed(table[i].a)) continue;
+		if (!obj_in_rule(&slide.anchor, &table[i])) continue;
+		int x = (int) ((uint32_t) GBAObjAttributesBGetX(table[i].b) << 23) >> 23;
+		slide.found = true, slide.dx = x < slide.x ? slide.x - x : 0;
+		slide.w = GBAVideoObjSizes[GBAObjAttributesAGetShape(table[i].a) * 4 + GBAObjAttributesBGetSize(table[i].b)][0];
+	}
+	for (int i = 0; i < 128 && slide.dx; ++i) {
+		if (!obj_in_rule(&slide.group, &table[i])) continue;
+		int x = (int) ((uint32_t) GBAObjAttributesBGetX(out[i].b) << 23) >> 23;
+		out[i].b = (uint16_t) ((out[i].b & ~0x1FF) | ((x + slide.dx) & 0x1FF));
+	}
+}
+
 /* Runs before the software renderer's own scanline code: when the sprite table
  * has changed, build the renderer's sprite list the way it would, minus the
  * hidden sprites, and mark it clean so the renderer uses ours. */
@@ -1738,7 +1861,7 @@ static void filtered_draw_scanline(struct GBAVideoRenderer* renderer, int y) {
 	struct GBAVideoSoftwareRenderer* sw = (struct GBAVideoSoftwareRenderer*) renderer;
 	HideSlot* s = slot_for(renderer);
 	if (!s) return;
-	if ((s->n || s->keepOnly || s->nExact || s->nRetile) && sw->oamDirty) {
+	if ((s->n || s->keepOnly || s->nExact || s->nRetile || (slide.on && renderer == slide.renderer)) && sw->oamDirty) {
 		struct GBAObj* table = sw->d.oam->obj;
 		static struct GBAObj placed[128];
 		if (renderer == placeRenderer) {
@@ -1747,6 +1870,11 @@ static void filtered_draw_scanline(struct GBAVideoRenderer* renderer, int y) {
 				if (placeHow[i] == 1) placed[i].a = placeAB[i][0], placed[i].b = placeAB[i][1];
 				else if (placeHow[i] == 2) placed[i].a = (uint16_t) ((placed[i].a & ~0x0300) | 0x0200);
 			}
+			table = placed;
+		}
+		if (slide.on && renderer == slide.renderer) {
+			if (table != placed) memcpy(placed, table, sizeof(placed));
+			slide_table(sw->d.oam->obj, placed);
 			table = placed;
 		}
 		int n = GBAVideoRendererCleanOAM(table, sw->sprites, sw->objOffsetY);
@@ -1775,6 +1903,8 @@ static void filtered_draw_scanline(struct GBAVideoRenderer* renderer, int y) {
 
 /* (a list changed: its lines drawn again too. The renderer keeps a line until
  * something it reads is written, so a paused game's screen kept the old list) */
+static bool splitRedraw; /* emu_hud_redraw */
+
 static void sw_redraw(struct GBAVideoRenderer* r) {
 	struct GBAVideoSoftwareRenderer* sw = (struct GBAVideoSoftwareRenderer*) r;
 	sw->oamDirty = true;
@@ -1813,8 +1943,11 @@ void emu_hide_sprites(Emu* e, const SpriteRule* rules, int n) {
 	pthread_mutex_lock(&hideLock);
 	HideSlot* s = slot_for(r);
 	if (!s) s = slot_for(NULL);
+	bool changed = false;
 	if (s) {
-		s->n = n > 12 ? 12 : n;
+		int m = n > 12 ? 12 : n;
+		changed = m != s->n || s->renderer != r || (m && memcmp(s->rules, rules, sizeof(*rules) * m));
+		s->n = m;
 		if (s->n) memcpy(s->rules, rules, sizeof(*rules) * s->n);
 		if (s->renderer != r) {
 			s->orig = r->drawScanline;
@@ -1823,7 +1956,12 @@ void emu_hide_sprites(Emu* e, const SpriteRule* rules, int n) {
 		}
 	}
 	pthread_mutex_unlock(&hideLock);
-	((struct GBAVideoSoftwareRenderer*) r)->oamDirty = true;
+	/* the rules changed: every line drawn again, as emu_hide_exact does. The
+	 * renderer keeps a line nothing has written to since it drew it, so on a
+	 * screen that stands still (Duel Masters: Shadow of the Code's Card
+	 * Details) the sprites stayed until the game wrote something */
+	if (changed) sw_redraw(r);
+	else ((struct GBAVideoSoftwareRenderer*) r)->oamDirty = true;
 }
 
 /* The sprites the rules match are hidden only in groups (hide_grouped).
@@ -1895,6 +2033,7 @@ typedef struct {
 	uint32_t* grabBuf;
 	unsigned grabMask;
 	uint16_t grabCnt; /* instead of grabMask: the BG with this BGxCNT then */
+	bool grabSky; /* emu_hud_grab_sky: that grab keeps the game's palette 0 */
 	/* the HUD's layers by priority, taken as each frame starts (0: bgMask) */
 	int prioBelow;
 	unsigned keepBgs; /* never in the HUD (emu_hud_keep_bgs) */
@@ -1913,7 +2052,15 @@ typedef struct {
 	uint16_t map0[4]; /* and the tile map entry each text BG showed at its top left then */
 	bool vofs0Have;
 	bool grabbing, grabbed;
+	bool gameBackOn; /* emu_hud_game_backdrop */
 	uint32_t* hudBuf;
+	/* emu_hud_key: a renderer drawing layer keyBg alone on the key's rows, its palette entries keyLo..keyHi in their
+	 * colours and every other BG entry the 'nothing here' colour (keyBuf); and, keyToHud, another drawing the game's
+	 * other layers without sprites on those rows (underBuf): what's behind a pixel taken off the game */
+	struct GBAVideoSoftwareRenderer key, under;
+	bool keyOn, keyToHud;
+	int keyBg, keyLo, keyHi, keyX0, keyY0, keyX1, keyY1;
+	uint32_t *keyBuf, *underBuf;
 	/* emu_hud_bg: a third renderer with nothing taken off the game, drawing one BG layer alone from its own copy of VRAM */
 	struct GBAVideoSoftwareRenderer bg;
 	bool bgOn, bgAny; /* bgAny: it has drawn a frame since it was turned on */
@@ -1964,29 +2111,56 @@ static uint16_t bg_reg(uint32_t a, uint16_t v) {
 	if (a == 0x00) return (v & 7) | 0x0F00;
 	return (a >= 0x10 && a < 0x20) || a == 0x4C || a == 0x50 ? 0 : v;
 }
+/* emu_hud_key's renderer: no blending (its pixels are compared with the 'nothing here' colour) */
+static uint16_t key_reg(uint32_t a, uint16_t v) {
+	return a == 0x50 ? 0 : v;
+}
+/* its palette: the key's entries only (the backdrop and every other BG entry 'nothing here') */
+static uint16_t key_pal(uint32_t a, uint16_t v) {
+	int i = (int) (a >> 1);
+	return a < 0x200 && (i < split.keyLo || i > split.keyHi || !(i & 15)) ? HUD_CLEAR_555 : v;
+}
 static uint16_t split_reg(struct GBAVideoRenderer* r, uint32_t a, uint16_t v) {
 	uint16_t out, hv = v;
 	if (split.active && gameRegBits && a == gameRegAddr) {
 		/* both renderers without those bits; the register keeps them */
 		out = split.writeVideoRegister(r, a, v & ~gameRegBits) | (v & gameRegBits);
 		hv = v & ~gameRegBits;
+	} else if (split.gameBackOn && a == 0x50) {
+		/* (the backdrop kept exact, still a second target: semi-transparent sprites blend over it as over the layers
+		 * they left) */
+		out = split.writeVideoRegister(r, a, v & ~0x0020) | (v & 0x0020);
 	} else {
 		out = split.writeVideoRegister(r, a, v);
 	}
 	split.hud.d.writeVideoRegister(&split.hud.d, a, hud_reg(a, hv));
 	if (split.bgOn) split.bg.d.writeVideoRegister(&split.bg.d, a, bg_reg(a, hv));
+	if (split.keyOn) {
+		split.key.d.writeVideoRegister(&split.key.d, a, key_reg(a, hv));
+		if (split.keyToHud) split.under.d.writeVideoRegister(&split.under.d, a, hv);
+	}
 	return out;
 }
 static void split_vram(struct GBAVideoRenderer* r, uint32_t a) {
 	split.writeVRAM(r, a);
 	split.hud.d.writeVRAM(&split.hud.d, a);
 	if (split.bgOn) split.bg.d.writeVRAM(&split.bg.d, a);
+	if (split.keyOn) {
+		split.key.d.writeVRAM(&split.key.d, a);
+		if (split.keyToHud) split.under.d.writeVRAM(&split.under.d, a);
+	}
 }
 static void split_palette(struct GBAVideoRenderer* r, uint32_t a, uint16_t v) {
-	split.writePalette(r, a, v);
+	split.writePalette(r, a, split.gameBackOn && a == 0 ? HUD_CLEAR_555 : v);
 	split.hud.d.writePalette(&split.hud.d, a, a == 0 ? HUD_CLEAR_555 : v); /* backdrop: the 'nothing here' colour */
+	/* (emu_hud_grab_sky: the game's own in that grab, a sky painted line by line) */
+	if (a == 0 && split.grabSky && split.grabbing) split.hud.d.writePalette(&split.hud.d, 0, v);
 	/* (the held picture's BG palette is its own: still_take) */
 	if (split.bgOn && !(split.stillKey && a < 0x200)) split.bg.d.writePalette(&split.bg.d, a, a == 0 ? HUD_CLEAR_555 : v);
+	if (split.keyOn) {
+		split.key.d.writePalette(&split.key.d, a, key_pal(a, v));
+		if (split.keyToHud) split.under.d.writePalette(&split.under.d, a, split.gameBackOn && a == 0 ? HUD_CLEAR_555 : v);
+	}
 }
 static void split_oam(struct GBAVideoRenderer* r, uint32_t i) {
 	split.writeOAM(r, i);
@@ -2235,6 +2409,7 @@ static bool bg_line_has_pal(int bg, int y, int pal) {
 
 static int copyAbove; /* emu_hud_copy_above */
 static int splitRows; /* emu_hud_rows */
+static int splitRowsBlack; /* emu_hud_rows_black: how many rows */
 static bool splitCopying; /* emu_hud_copy: the HUD's layers left on the game too */
 
 /* the VOFS of BG bg as the game's last frame drew its first line, while the HUD split is on its renderer: a game
@@ -2251,6 +2426,44 @@ bool emu_hud_map_drawn(Emu* e, int bg, uint16_t* out) {
 	return true;
 }
 
+/* emu_hud_key: the key's line (and the under renderer's), drawn every frame on the key's rows, nothing elsewhere; the
+ * game's line drawn afresh there too, as key_apply changed it last frame */
+static void key_draw_scanline(struct GBAVideoRenderer* r, int y, bool row) {
+	struct GBAVideoSoftwareRenderer* k = &split.key;
+	for (int i = 0; i < 4; ++i) k->d.disableBG[i] = !row || i != split.keyBg;
+	k->d.disableOBJ = true;
+	k->scanlineDirty[y >> 5] |= 1u << (y & 31);
+	k->d.drawScanline(&k->d, y);
+	if (split.keyToHud) {
+		struct GBAVideoSoftwareRenderer* u = &split.under;
+		for (int i = 0; i < 4; ++i) u->d.disableBG[i] = !row || i == split.keyBg || r->disableBG[i];
+		u->d.disableOBJ = true;
+		u->scanlineDirty[y >> 5] |= 1u << (y & 31);
+		u->d.drawScanline(&u->d, y);
+	}
+	if (row) ((struct GBAVideoSoftwareRenderer*) r)->scanlineDirty[y >> 5] |= 1u << (y & 31);
+}
+/* emu_hud_key, once the game's line is drawn: the key's pixels inside the box go to the HUD (taken off the game where
+ * they show there: what's behind them instead) or onto the game (taken out of the HUD where they show there) */
+static void key_apply(struct GBAVideoRenderer* r, int y) {
+	struct GBAVideoSoftwareRenderer* g = (struct GBAVideoSoftwareRenderer*) r;
+	uint32_t* game = (uint32_t*) &g->outputBuffer[g->outputBufferStride * y];
+	const uint32_t* key = &split.keyBuf[y * GBA_W];
+	uint32_t* hud = &split.hudBuf[y * GBA_W];
+	uint32_t none = (uint32_t) split.key.normalPalette[0] & 0xFFFFFF, hudNone = (uint32_t) split.hud.normalPalette[0];
+	int x0 = split.keyX0 < 0 ? 0 : split.keyX0, x1 = split.keyX1 > GBA_W - 1 ? GBA_W - 1 : split.keyX1;
+	for (int x = x0; x <= x1; ++x) {
+		uint32_t k = key[x];
+		if ((k & 0xFFFFFF) == none) continue;
+		if (split.keyToHud) {
+			if ((game[x] & 0xFFFFFF) == (k & 0xFFFFFF)) game[x] = split.underBuf[y * GBA_W + x];
+			hud[x] = k;
+		} else {
+			if ((hud[x] & 0xFFFFFF) == (k & 0xFFFFFF)) hud[x] = hudNone;
+			game[x] = k;
+		}
+	}
+}
 static void split_draw(struct GBAVideoRenderer* r, int y) {
 	if (y == 0 && split.gba) {
 		for (int i = 0; i < 4; ++i) {
@@ -2281,6 +2494,7 @@ static void split_draw(struct GBAVideoRenderer* r, int y) {
 			 * frames and, as a panel slides, between lines): pick them for
 			 * each line as it's drawn */
 			unsigned m = bgs_below(split.prioBelow) & ~split.keepBgs;
+			if (split.baseMask) m &= split.baseMask;
 			if (m != split.bgMask) {
 				split.bgMask = m;
 				for (int i = 0; i < 4; ++i) r->disableBG[i] = (m >> i) & 1;
@@ -2322,7 +2536,11 @@ static void split_draw(struct GBAVideoRenderer* r, int y) {
 			/* this frame: the grab layers into grabBuf, no sprites */
 			split.grabbing = true;
 			split.hud.outputBuffer = (mColor*) split.grabBuf;
+			/* (hud.redraw: every line; the renderer skips one unchanged since last frame, which left the grab black there) */
+			if (splitRedraw) memset(split.hud.scanlineDirty, 0xFF, sizeof(split.hud.scanlineDirty));
 			split_layers(split.grabMask, false);
+			/* (line 0's, set before the grab) */
+			if (split.grabSky) split.hud.d.writePalette(&split.hud.d, 0, split.gba->video.palette[0]);
 		}
 		if (bandOn && !split.prioBelow) {
 			/* the band: lines with sprites off (the rest of the screen has
@@ -2358,28 +2576,70 @@ static void split_draw(struct GBAVideoRenderer* r, int y) {
 				if (!split.grabbing) split_layers(hud, split.nObjs > 0 || split.nKeep > 0);
 			}
 		}
+		bool keyRow = split.keyOn && y >= split.keyY0 && y <= split.keyY1;
+		/* (emu_hud_key: the HUD's line drawn afresh, as what the key put in it last frame may have moved) */
+		if (keyRow) split.hud.scanlineDirty[y >> 5] |= 1u << (y & 31);
 		filtered_draw_scanline(&split.hud.d, y);
 		if (split.bgOn) bg_draw_scanline(y);
+		if (split.keyOn) key_draw_scanline(r, y, keyRow);
 	}
 	split.drawScanline(r, y);
+	if (split.active && splitRowsBlack && y < splitRowsBlack && !splitCopying) {
+		/* emu_hud_rows_black: the HUD's rows on the game screen black, over everything the game draws there (the rows
+		 * the HUD covered on the GBA hold what the game fills as its camera goes: Gunstar Super Heroes' garbage) */
+		struct GBAVideoSoftwareRenderer* g = (struct GBAVideoSoftwareRenderer*) r;
+		uint32_t* row = (uint32_t*) &g->outputBuffer[g->outputBufferStride * y];
+		for (int x = 0; x < GBA_W; ++x) row[x] &= 0xFF000000u;
+	}
+	if (split.active && split.keyOn && y >= split.keyY0 && y <= split.keyY1) key_apply(r, y);
 }
 static void split_finish(struct GBAVideoRenderer* r) {
 	if (split.active && bandOn) lastBandY0 = split.bandY0, lastBandY1 = split.bandY1;
 	split.finishFrame(r);
 	split.hud.d.finishFrame(&split.hud.d);
 	if (split.bgOn) split.bg.d.finishFrame(&split.bg.d);
+	if (split.keyOn) {
+		split.key.d.finishFrame(&split.key.d);
+		if (split.keyToHud) split.under.d.finishFrame(&split.under.d);
+	}
 	if (split.grabbing) {
 		split.grabbing = false;
 		split.grabBuf = NULL;
 		split.grabbed = true;
 		split.hud.outputBuffer = (mColor*) split.hudBuf;
+		memset(split.hud.scanlineDirty, 0xFF, sizeof(split.hud.scanlineDirty)); /* (and the HUD's again next frame) */
 		split_layers(split.bgMask, split.nObjs > 0 || split.nKeep > 0);
+		if (split.grabSky) split.hud.d.writePalette(&split.hud.d, 0, HUD_CLEAR_555), split.grabSky = false;
 	}
 }
 static void split_reset(struct GBAVideoRenderer* r) {
 	split.reset(r);
 	split.hud.d.reset(&split.hud.d);
 	if (split.bgOn) split.bg.d.reset(&split.bg.d);
+	if (split.keyOn) {
+		split.key.d.reset(&split.key.d);
+		if (split.keyToHud) split.under.d.reset(&split.under.d);
+	}
+}
+
+/* emu_hud_key's renderers take on the video state as it is now */
+static void key_sync(struct GBA* gba) {
+	if (!split.keyOn) return;
+	for (int n = 0; n < (split.keyToHud ? 2 : 1); ++n) {
+		struct GBAVideoRenderer* h = n ? &split.under.d : &split.key.d;
+		h->reset(h);
+		for (uint32_t a = 0; a <= 0x56; a += 2) h->writeVideoRegister(h, a, n ? gba->memory.io[a >> 1] : key_reg(a, gba->memory.io[a >> 1]));
+		for (uint32_t a = 0; a < 0x400; a += 2) {
+			uint16_t v = gba->video.palette[a >> 1];
+			h->writePalette(h, a, n ? (split.gameBackOn && a == 0 ? HUD_CLEAR_555 : v) : key_pal(a, v));
+		}
+	}
+}
+static void key_close(void) {
+	if (!split.keyOn) return;
+	split.key.d.deinit(&split.key.d);
+	if (split.keyToHud) split.under.d.deinit(&split.under.d);
+	split.keyOn = false;
 }
 
 /* the HUD renderer takes on the video state as it is now */
@@ -2393,6 +2653,7 @@ static void split_resync(Emu* e) {
 	for (uint32_t i = 0; i < 512; ++i) h->writeOAM(h, i);
 	split.hud.oamDirty = true;
 	bg_sync(gba);
+	key_sync(gba);
 }
 
 static void split_release(Emu* e) {
@@ -2404,6 +2665,9 @@ static void split_release(Emu* e) {
 	pthread_mutex_unlock(&hideLock);
 	split.hud.d.deinit(&split.hud.d);
 	if (split.bgOn) split.bg.d.deinit(&split.bg.d);
+	key_close();
+	free(split.keyBuf);
+	free(split.underBuf);
 	free(split.bgVram);
 	free(split.stillVram);
 	memset(&split, 0, sizeof(split));
@@ -2449,10 +2713,12 @@ bool emu_hud_split(Emu* e, bool on, unsigned bgMask, const SpriteRule* objs, int
 			s->orig = h->drawScanline;
 			s->n = 0, s->nRetile = 0;
 		}
+		slide.on = false; /* (not the last game's) */
 		pthread_mutex_unlock(&hideLock);
 		split.installed = true;
 		split_resync(e);
 	}
+	if (!on) emu_hud_game_backdrop(e, false);
 	split.bgMask = split.baseMask = bgMask;
 	split.lineHud = split.lineGame = bgMask;
 	if (!on) lastBandY0 = 0, lastBandY1 = -1;
@@ -2471,7 +2737,13 @@ bool emu_hud_split(Emu* e, bool on, unsigned bgMask, const SpriteRule* objs, int
 	pthread_mutex_unlock(&hideLock);
 	split.hud.oamDirty = true;
 	/* the game: without them (the rules can change while on: another scene) */
-	for (int i = 0; i < 4; ++i) r->disableBG[i] = on && ((bgMask >> i) & 1);
+	bool layers = false;
+	for (int i = 0; i < 4; ++i) {
+		bool off = on && ((bgMask >> i) & 1);
+		layers |= r->disableBG[i] != off;
+		r->disableBG[i] = off;
+	}
+	if (layers && splitRedraw) sw_redraw(r); /* (hud.redraw: a paused game writes nothing, so its lines would keep the old layers) */
 	emu_hide_sprites(e, on ? split.objs : NULL, on ? split.nObjs : 0);
 	split.active = on;
 	if (gameRegBits) {
@@ -2488,7 +2760,13 @@ void emu_hud_copy(Emu* e, bool copy) {
 	struct GBAVideoRenderer* r = gba ? gba->video.renderer : NULL;
 	if (!r || !split.installed || !split.active) return;
 	splitCopying = copy;
-	for (int i = 0; i < 4; ++i) r->disableBG[i] = !copy && ((split.bgMask >> i) & 1);
+	bool layers = false;
+	for (int i = 0; i < 4; ++i) {
+		bool off = !copy && ((split.bgMask >> i) & 1);
+		layers |= r->disableBG[i] != off;
+		r->disableBG[i] = off;
+	}
+	if (layers && splitRedraw) sw_redraw(r);
 	emu_hide_sprites(e, copy ? NULL : split.objs, copy ? 0 : split.nObjs);
 }
 
@@ -2516,6 +2794,36 @@ void emu_hud_bg(Emu* e, unsigned layers, uint32_t* buf) {
 	}
 	split.bgAny = false;
 	bg_sync(gba);
+}
+
+void emu_hud_key(Emu* e, int bg, int lo, int hi, int x0, int y0, int x1, int y1, bool toHud) {
+	struct GBA* gba = gba_of(e);
+	if (!gba || !split.installed || gba->video.renderer != split.main) return; /* another core, or no split yet */
+	bool on = bg >= 0 && bg < 4;
+	if (on == split.keyOn && (!on || (bg == split.keyBg && lo == split.keyLo && hi == split.keyHi && x0 == split.keyX0 &&
+	                                  y0 == split.keyY0 && x1 == split.keyX1 && y1 == split.keyY1 && toHud == split.keyToHud)))
+		return;
+	key_close();
+	if (!on) return;
+	if (!split.keyBuf) split.keyBuf = malloc(GBA_W * GBA_H * sizeof(uint32_t));
+	if (!split.underBuf) split.underBuf = malloc(GBA_W * GBA_H * sizeof(uint32_t));
+	if (!split.keyBuf || !split.underBuf) return;
+	split.keyBg = bg, split.keyLo = lo, split.keyHi = hi, split.keyToHud = toHud;
+	split.keyX0 = x0, split.keyY0 = y0 < 0 ? 0 : y0, split.keyX1 = x1, split.keyY1 = y1 > GBA_H - 1 ? GBA_H - 1 : y1;
+	for (int n = 0; n < (toHud ? 2 : 1); ++n) {
+		struct GBAVideoSoftwareRenderer* sw = n ? &split.under : &split.key;
+		GBAVideoSoftwareRendererCreate(sw);
+		sw->outputBuffer = (mColor*) (n ? split.underBuf : split.keyBuf);
+		sw->outputBufferStride = GBA_W;
+		struct GBAVideoRenderer* h = &sw->d;
+		h->palette = gba->video.palette;
+		h->vram = gba->video.vram;
+		h->oam = &gba->video.oam;
+		h->cache = NULL;
+		h->init(h);
+	}
+	split.keyOn = true;
+	key_sync(gba);
 }
 
 bool emu_hud_bg_drawn(void) {
@@ -2592,6 +2900,24 @@ void emu_hud_place(const uint8_t how[128], const uint16_t ab[128][2]) {
 	if (changed) split.hud.oamDirty = true;
 }
 
+void emu_hud_slide(const SpriteRule* anchor, int x, const SpriteRule* group) {
+	if (!split.installed) return;
+	pthread_mutex_lock(&hideLock);
+	bool on = anchor && group;
+	bool changed = on != slide.on || (on && (memcmp(&slide.anchor, anchor, sizeof(*anchor)) ||
+	                                         memcmp(&slide.group, group, sizeof(*group)) || slide.x != x));
+	if (changed) slide.on = on, slide.found = false, slide.dx = 0, slide.renderer = &split.hud.d;
+	if (changed && on) slide.anchor = *anchor, slide.group = *group, slide.x = x;
+	pthread_mutex_unlock(&hideLock);
+	if (changed) split.hud.oamDirty = true;
+}
+
+bool emu_hud_slid(int* dx, int* w) {
+	*dx = slide.on && slide.found ? slide.dx : 0;
+	*w = slide.w > 0 ? slide.w : 1;
+	return slide.on && slide.found;
+}
+
 void emu_hud_retile(const int* oamIndex, const uint16_t* tile, int n) {
 	if (!split.installed) return;
 	n = n > 8 ? 8 : n;
@@ -2616,6 +2942,10 @@ void emu_hud_rows(int rows) {
 	splitRows = rows;
 }
 
+void emu_hud_rows_black(int rows) {
+	splitRowsBlack = rows;
+}
+
 void emu_hud_band(bool on, bool copy, bool watch) {
 	if (on != bandOn) memset(bandNormal, 0, sizeof(bandNormal)), lastBandY0 = 0, lastBandY1 = -1;
 	bandOn = on;
@@ -2632,6 +2962,17 @@ bool emu_hud_band_rows(int* y0, int* y1) {
 void emu_hud_game_reg(uint32_t addr, uint16_t bits) {
 	gameRegAddr = addr;
 	gameRegBits = bits;
+}
+
+bool emu_hud_game_backdrop(Emu* e, bool on) {
+	struct GBA* gba = gba_of(e);
+	if (!gba) return false;
+	if (!split.installed || on == split.gameBackOn) return true;
+	split.gameBackOn = on;
+	split.writePalette(split.main, 0, on ? HUD_CLEAR_555 : gba->video.palette[0]);
+	uint16_t bld = gba->memory.io[0x50 >> 1];
+	split.writeVideoRegister(split.main, 0x50, on ? bld & ~0x0020 : bld);
+	return true;
 }
 
 uint32_t emu_hud_clear(void) {
@@ -2704,11 +3045,22 @@ void emu_hud_grab(Emu* e, unsigned bgMask, uint32_t* buf) {
 	split.grabCnt = 0;
 	split.grabBuf = buf;
 	split.grabbed = false;
+	split.grabSky = false;
 }
 
 void emu_hud_grab_cnt(Emu* e, uint16_t cnt, uint32_t* buf) {
 	emu_hud_grab(e, 0, buf);
 	split.grabCnt = cnt;
+}
+
+/* hud.redraw: lines drawn again for the backdrop's take and when the split turns a layer on or off */
+void emu_hud_redraw(bool on) {
+	splitRedraw = on;
+}
+
+void emu_hud_grab_sky(Emu* e) {
+	(void) e;
+	if (split.grabBuf) split.grabSky = true;
 }
 
 bool emu_hud_grabbed(void) {
@@ -2745,7 +3097,8 @@ void emu_frame_aside(Emu* e, uint32_t keys) {
 	uint32_t* grabBuf = split.grabBuf;
 	unsigned grabMask = split.grabMask;
 	uint16_t grabCnt = split.grabCnt;
-	bool grabbed = split.grabbed;
+	bool grabbed = split.grabbed, grabSky = split.grabSky;
+	const typeof(slide) slideBefore = slide;
 	int bandY0 = lastBandY0, bandY1 = lastBandY1;
 	uint16_t normal[4];
 	memcpy(normal, bandNormal, sizeof(normal));
@@ -2764,7 +3117,7 @@ void emu_frame_aside(Emu* e, uint32_t keys) {
 	/* (the HUD renderer draws only the lines that changed: those it drew
 	 * into that buffer are drawn again into the real one) */
 	if (grabBuf) memset(split.hud.scanlineDirty, 0xFF, sizeof(split.hud.scanlineDirty));
-	split.grabBuf = grabBuf, split.grabMask = grabMask, split.grabCnt = grabCnt, split.grabbed = grabbed;
+	split.grabBuf = grabBuf, split.grabMask = grabMask, split.grabCnt = grabCnt, split.grabbed = grabbed, split.grabSky = grabSky;
 	lastBandY0 = bandY0, lastBandY1 = bandY1;
 	memcpy(bandNormal, normal, sizeof(normal));
 	if (held && split.stillKey != stillKey) memcpy(split.stillVram, asideVram, sizeof(asideVram));
@@ -2772,6 +3125,7 @@ void emu_frame_aside(Emu* e, uint32_t keys) {
 	split.stillBack = stillBack, split.stillKey = stillKey, split.bgAny = bgAny, split.stillLoaded = stillLoaded;
 	memcpy(split.stillBlk, asideBlk, sizeof(asideBlk));
 	memcpy(split.stillPal, asidePal, sizeof(asidePal));
+	slide = slideBefore; /* (this frame's sprites measured their own slide, not the real frame's) */
 	split.bgDrawn[0] = 0; /* (its picture drawn again into the real one) */
 }
 
@@ -2780,11 +3134,10 @@ void emu_frame_aside(Emu* e, uint32_t keys) {
 void emu_cheats_clear(Emu* e) {
 	struct mCheatDevice* device = e->core->cheatDevice(e->core);
 	if (!device) return;
-	/* mCheatDeviceClear only frees the sets: a Code Breaker hook (the
-	 * "Enable Code") would stay patched into the ROM, and the next hook
-	 * would save that patch as the original instruction and loop forever.
-	 * Switch each set off (restores ROM patches) and remove it (restores
-	 * the hooked instruction) first. */
+	/* mCheatDeviceClear only frees the sets: their ROM patches would stay.
+	 * Switch each set off (restores ROM patches) and remove it first. (A
+	 * hook, the "Enable Code", would also stay patched into the ROM, but
+	 * emu_cheats_add leaves hooks out since issue #168.) */
 	while (mCheatSetsSize(&device->cheats)) {
 		struct mCheatSet* set = *mCheatSetsGetPointer(&device->cheats, mCheatSetsSize(&device->cheats) - 1);
 		set->enabled = false;
@@ -2837,6 +3190,25 @@ int emu_cheats_add(Emu* e, const char* name, const char* const* codes, int n, in
 			int t = l2 == 4 ? GBA_CHEAT_CODEBREAKER : mtype == GBA_CHEAT_CODEBREAKER ? GBA_CHEAT_AUTODETECT : mtype;
 			if (mCheatAddLine(set, line, t)) ++added;
 			else fprintf(stderr, "cheat %s: mGBA rejected \"%s\"\n", name ? name : "", line);
+		}
+	}
+	/* Issue #168, GEN-17: an enable or master code ("Enable Code (Must Be On)",
+	 * Code Breaker's 1XXXXXXX line, GameShark's and Action Replay's hook
+	 * codes) gives the set a hook: mGBA then runs all of the set's codes only
+	 * when the game reaches that address, never at the frame's end. A hook
+	 * that doesn't fit the ROM (another release's, or a moment the game only
+	 * passes once) left every cheat of the file doing nothing. Without it the
+	 * codes run at the end of every frame, as they do with the enable code
+	 * off; the rest of the enable code (Code Breaker's encryption) still
+	 * counts. Measured on 1049 cheats of the suite's games: none worked only
+	 * with the hook. */
+	if (e->platform == mPLATFORM_GBA) {
+		struct GBACheatSet* gset = (struct GBACheatSet*) set;
+		if (gset->hook) {
+			fprintf(stderr, "cheats (%s): enable code's hook at %08X left out, so they run every frame\n",
+			        name ? name : "", (unsigned) gset->hook->address);
+			if (--gset->hook->refs == 0) free(gset->hook);
+			gset->hook = NULL;
 		}
 	}
 	set->enabled = true;

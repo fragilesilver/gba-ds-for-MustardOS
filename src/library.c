@@ -282,9 +282,11 @@ static void code_cache_save(const Config* cfg) {
 static bool game_code(const char* path, const struct stat* st, char code[5]) {
 	CodeCache* c = code_cache_find(path);
 	/* ("____", no code in its header, is looked at again if it's the size of a dump known by its
-	 * CRC32 (profile_codeless_size): a newer build may know it. Other sizes are kept.) */
+	 * CRC32 (profile_codeless_size): a newer build may know it. Other sizes are kept. A Game Boy
+	 * game's code that a profile claims is looked at again too: a newer build's profile may have
+	 * moved another game that came to the same code onto one of its own, GB-15.) */
 	if (c && c->size == (long long) st->st_size && c->mtime == (long long) st->st_mtime &&
-	    (strcmp(c->code, "____") || !profile_codeless_size(st->st_size))) {
+	    (strcmp(c->code, "____") || !profile_codeless_size(st->st_size)) && profile_gb_claim(c->code, 0) == 0) {
 		c->used = true;
 		memcpy(code, c->code, 5);
 		return true;
@@ -626,6 +628,7 @@ static int region_flag(char c) {
 	if (c == 'I') return BRAND_FLAG_IT;
 	if (c == 'H') return BRAND_FLAG_NL;
 	if (c == 'S') return BRAND_FLAG_ES;
+	if (c == 'K') return BRAND_FLAG_KR;
 	if (c && strchr("PXYZU", c)) return BRAND_FLAG_EU; /* (D, F, I, H and S: above) */
 	return -1;
 }
@@ -1270,8 +1273,8 @@ static void game_note(GameEntry* g, char* line, size_t n) {
 		snprintf(line, n, tr("Patch not applied: %s is for another ROM"), g->patch);
 	} else if (patch == PATCH_UNREADABLE) {
 		snprintf(line, n, tr("Patch not applied: %s can't be read"), g->patch);
-	} else if (profile_code_is_gb(g->code)) {
-		/* (a Game Boy game: no second screen to lose, GB-14) */
+	} else if (profile_code_is_gb(g->code) && profile_dump(g->code, crc, NULL) == DUMP_UNLISTED) {
+		/* (a Game Boy game: no second screen to lose, GB-14; one with a profile has its own dumps, GB-15) */
 		if (!profile_gb_dump_known(crc)) snprintf(line, n, "%s", patch == PATCH_APPLIED ? tr("Patched ROM: not a known dump") : tr("Modified ROM: not a known dump"));
 	} else {
 		switch (profile_dump(g->code, crc, &name)) {
@@ -2265,9 +2268,9 @@ typedef struct {
 static const SetPage setPages[SP_SYSTEM] = {
 	{ N_("Games"), N_("Which games, names, saving"), { "show_all", "name_tags", "save_on_quit", "auto_load", "autosave_minutes", "save_backups", "battery_warn", "custom_logos", "controls_card", "quick_bar_hint" } },
 	{ N_("Display"), N_("Scale, shader, theme, color"), { "scale", "map_scale", "gb_size", "gb_scale", "gb_palette", "gb_dual", "gb_border", "gb_correction", "gb_ghosting", "gb_shader", "shader", "lcd_strength", "color_correction", "lcd_ghosting", "smooth", "theme", "accent" } },
-	{ "Screens", N_("Placement, overlays"), { "swap", "single_layout", "single_size", "peek_button", "peek_toggle", "pad_cover", "screen_match", "screen_placement", "overlays", "overlay_screens", "bezel_logo", "brightness_top", "brightness_bottom" } },
+	{ "Screens", N_("Placement, overlays"), { "one_screen", "swap", "single_layout", "single_size", "peek_button", "peek_toggle", "pad_cover", "screen_match", "screen_placement", "overlays", "overlay_screens", "bezel_logo", "brightness_top", "brightness_bottom" } },
 	{ "Controls", N_("Stick, buttons, hotkeys"), { "@map", "@hotkeys", "left_stick_dpad", "ab_swap", "button_right", "button_bottom", "button_top", "button_left", "button_l", "button_r", "button_dpad_up", "button_dpad_down", "button_dpad_left", "button_dpad_right", "turbo_rate", "hotkey_states", "rumble_strength", "tilt", "game_boy_player", "pause_menu" } },
-	{ N_("Speed and sound"), N_("Rewind, fast forward"), { "show_fps", "match_display", "frame_buffer", "rewind", "rewind_seconds", "fast_forward", "ff_mute", "audio_latency", "performance", "cpu_boost" } },
+	{ N_("Speed and sound"), N_("Rewind, fast forward"), { "show_fps", "match_display", "frame_buffer", "rewind", "rewind_seconds", "fast_forward", "ff_mute", "ff_rewind_signs", "audio_latency", "performance", "cpu_boost" } },
 	{ "Second screen", N_("The map and the logo"), { "map", "logo_background", "map_interval", "toggle", "auto_rotate", "toggle_button", "pinball_live" } },
 };
 static int setPage = SP_HOME; /* SP_HOME, a category, or SP_SYSTEM (the older panel) */
@@ -2293,6 +2296,9 @@ static int page_settings(int page, const Setting** out, const char** ids) {
 		const Setting* st = k[0] == '@' ? NULL : config_setting(k);
 		if (k[0] != '@' && (!st || (!strcmp(st->key, "performance") && !clocks_available()))) continue;
 		if (st && (!strcmp(st->key, "peek_button") || !strcmp(st->key, "peek_toggle")) && !ui_one_display()) continue; /* (two panels: nothing to choose) */
+#ifdef __wasi__
+		if (st && !strcmp(st->key, "one_screen")) continue; /* (the web player picks its screens itself) */
+#endif
 		ids[n] = k;
 		out[n++] = st;
 	}

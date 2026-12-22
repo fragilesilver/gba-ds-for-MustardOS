@@ -33,6 +33,8 @@ extern const LogoMask logoMaskBF;
 /* Muppet Pinball Mayhem (USA, Europe): the name on its badge, top left */
 extern const LogoMask logoMaskAMW;
 extern const LogoMask logoMaskVR3, logoMaskVR3J;
+/* Racing Gears Advance (USA, Europe) */
+extern const LogoMask logoMaskRGA;
 /* Ninja Five-O (USA), and Ninja Cop (Europe) */
 extern const LogoMask logoMaskNFO, logoMaskNFOP;
 /* GT Advance 3: Pro Concept Racing (USA, Europe), and Japan's Advance GT2 */
@@ -65,5 +67,22 @@ extern const LogoMask logoMaskBP8;
 extern const LogoMask logoMaskBOFD;
 extern const LogoMask logoMaskAH6;
 extern const LogoMask logoMaskAPL;
+/* Street Fighter Alpha 3 (USA, Europe) and Street Fighter Zero 3 Upper (Japan): the title's lettering
+ * with the yellow it shows through its letters, cut from the title picture */
+extern const LogoMask logoMaskSFA3E, logoMaskSFA3P, logoMaskSFA3J;
+/* Tom Clancy's Rainbow Six: Rogue Spear (USA, Europe): the title's lettering and crosshair, cut from the
+ * title picture */
+extern const LogoMask logoMaskAR6;
+
+/* GT Advance Championship Racing (USA, Europe) */
+extern const LogoMask logoMaskGT1;
+extern const LogoMask logoMaskGT1J;
+
+/* DemiKids (Light, Dark: USA) and Shin Megami Tensei: Devil Children (Hikari no Sho, Yami no Sho: Japan):
+ * cut from the title picture; the USA's DemiKids lettering moved down onto the sphere, drawn by the mask */
+extern const LogoMask logoMaskDKE, logoMaskDKD, logoMaskDKJL, logoMaskDKJD;
+/* Yu-Gi-Oh! The Sacred Cards (USA, Europe) and Reshef of Destruction (USA and Europe): the
+ * lettering alone, without the kanji and the title picture behind it */
+extern const LogoMask logoMaskYSCE, logoMaskYSCP, logoMaskRSD, logoMaskYSCJ, logoMaskRSDJ;
 
 #endif

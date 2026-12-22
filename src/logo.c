@@ -196,6 +196,44 @@ int logo_print_check(const char* gameCode, const uint8_t* rgba, int w, int h, in
 	return sizeOk && d <= LOGO_PRINT_NEAR;
 }
 
+/* The last logo made, kept for the game thread so its pickup reads nothing back: on the 3DS each read of the file waited, for
+ * up to seconds, behind the SD card's other writes. Let go by logo_fresh_drop once the pickup is done. */
+static pthread_mutex_t freshLock = PTHREAD_MUTEX_INITIALIZER;
+static struct { char path[1100], rom[1100]; unsigned char* rgba; int w, h; } fresh;
+static void fresh_put(const char* rom, const char* path, unsigned char* rgba, int w, int h) {
+	pthread_mutex_lock(&freshLock);
+	free(fresh.rgba);
+	snprintf(fresh.path, sizeof(fresh.path), "%s", path);
+	snprintf(fresh.rom, sizeof(fresh.rom), "%s", rom);
+	fresh.rgba = rgba, fresh.w = w, fresh.h = h;
+	pthread_mutex_unlock(&freshLock);
+}
+bool logo_fresh_copy(const char* path, unsigned char** rgba, int* w, int* h) {
+	pthread_mutex_lock(&freshLock);
+	unsigned char* copy = fresh.rgba && !strcmp(fresh.path, path) ? malloc((size_t) fresh.w * fresh.h * 4) : NULL;
+	if (copy) memcpy(copy, fresh.rgba, (size_t) fresh.w * fresh.h * 4), *rgba = copy, *w = fresh.w, *h = fresh.h;
+	pthread_mutex_unlock(&freshLock);
+	return copy != NULL;
+}
+bool logo_fresh_name(const char* romPath, char* out, size_t n) {
+	pthread_mutex_lock(&freshLock);
+	bool mine = fresh.rgba && !strcmp(fresh.rom, romPath);
+	if (mine) snprintf(out, n, "%s", fresh.path);
+	pthread_mutex_unlock(&freshLock);
+	return mine;
+}
+void logo_fresh_drop(void) {
+	pthread_mutex_lock(&freshLock);
+	free(fresh.rgba);
+	fresh.rgba = NULL;
+	pthread_mutex_unlock(&freshLock);
+}
+void logo_fresh_forget(const char* path) {
+	pthread_mutex_lock(&freshLock);
+	if (fresh.rgba && !strcmp(fresh.path, path)) free(fresh.rgba), fresh.rgba = NULL;
+	pthread_mutex_unlock(&freshLock);
+}
+
 /* want: the ROM's CRC32 as played must be this known mod's, or (0) not a known
  * mod's (GEN-20); NULL: any ROM */
 static bool extract(const char* romPath, const char* gameCode, const char* outPng, const uint32_t* want) {
@@ -207,7 +245,7 @@ static bool extract(const char* romPath, const char* gameCode, const char* outPn
 	 * never the LogoSpec, and a romhack's own logo is in logoFor, picked below by
 	 * this job's own ROM's CRC32. */
 	const MapProfile* p = profile_find_stable(gameCode);
-	if (!p) return false;
+	if (!p || profile_code_is_gb(gameCode)) return false; /* (a Game Boy game has no logo yet: GB-3) */
 	Emu e;
 	/* a game whose logos are per ROM file: the file's own logo, whatever
 	 * patch is beside it or switched on (a patched game shows its base's) */
@@ -399,7 +437,7 @@ static bool extract(const char* romPath, const char* gameCode, const char* outPn
 			}
 		}
 	}
-	if (L->edgeClear[0]) {
+	if (L->edgeClear[0] || L->cyanEdgeClear) {
 		int* stack = malloc(sizeof(int) * GBA_W * GBA_H);
 		uint8_t* seen = calloc(GBA_W * GBA_H, 1);
 		int n = 0;
@@ -415,7 +453,7 @@ static bool extract(const char* romPath, const char* gameCode, const char* outPn
 			if (opaque[i]) {
 				uint32_t c = fg[i];
 				int r = c & 0xFF, g = (c >> 8) & 0xFF, b = (c >> 16) & 0xFF;
-				bool clearIt = false;
+				bool clearIt = L->cyanEdgeClear && g > r + 30 && b > r + 20;
 				for (int k = 0; k < 8 && L->edgeClear[k] && !clearIt; ++k) {
 					uint32_t e = L->edgeClear[k];
 					clearIt = abs(r - (int) (e >> 16 & 0xFF)) + abs(g - (int) (e >> 8 & 0xFF)) + abs(b - (int) (e & 0xFF)) < 20;
@@ -520,6 +558,7 @@ static bool extract(const char* romPath, const char* gameCode, const char* outPn
 				o[1] = (c >> 8) & 0xFF;
 				o[2] = (c >> 16) & 0xFF;
 				o[3] = opaque[i] ? 255 : 0;
+				if (!opaque[i] && L->clearBlack) o[0] = o[1] = o[2] = 0; /* (logo.clearBlack) */
 			}
 		}
 		int dist = 0, like = rgba ? logo_print_check(gameCode, rgba, w, h, &dist) : -1;
@@ -551,7 +590,8 @@ static bool extract(const char* romPath, const char* gameCode, const char* outPn
 #endif
 		ok = rgba && stbi_write_png(tmp, w, h, 4, rgba, w * 4) && rename(tmp, outPng) == 0;
 		if (!ok) unlink(tmp);
-		free(rgba);
+		if (ok) fresh_put(romPath, outPng, rgba, w, h);
+		else free(rgba);
 		fprintf(stderr, "logo: %s %dx%d -> %s\n", gameCode, w, h, ok ? outPng : "write failed");
 		if (ok) failed_mark(outPng, false);
 	} else {
@@ -843,7 +883,7 @@ void logo_request(const char* romPath, const char* gameCode, uint32_t crc, const
 	}
 #endif
 	const MapProfile* p = profile_find_stable(gameCode); /* (as extract's) */
-	if (!p || (!p->logo.wait && !p->logo.steps[0].frames)) return;
+	if (!p || (!p->logo.wait && !p->logo.steps[0].frames) || profile_code_is_gb(gameCode)) return;
 	enqueue(romPath, gameCode, crc, outPng);
 }
 

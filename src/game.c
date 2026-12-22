@@ -56,6 +56,7 @@ extern void web_sleep(unsigned ms) __attribute__((import_module("env"), import_n
 #endif
 #ifdef __3DS__
 #include "host.h"
+#include <3ds/synchronization.h>
 #endif
 
 /* Times the game thread was taken off its core (involuntary context
@@ -135,6 +136,50 @@ static struct {
 	double queued; /* trace_ms() when the frame was asked for */
 } ahead = { .lock = PTHREAD_MUTEX_INITIALIZER, .cond = PTHREAD_COND_INITIALIZER };
 static bool aheadInFlight; /* the worker is emulating the next frame */
+
+/* The hand-off between the loop and the worker (called with ahead.lock held). On the 3DS it is two events: libctru's condition
+ * variable loses wake-ups between two threads that pass a frame back and forth every few ms (Azahar: a ping-pong over one stops
+ * after one or two rounds, events do 300 in 0.3 s), and the worker stopped waking after four frames. */
+#ifdef __3DS__
+static LightEvent aheadGo, aheadDone;
+static void ahead_events_init(void) {
+	LightEvent_Init(&aheadGo, RESET_ONESHOT);
+	LightEvent_Init(&aheadDone, RESET_STICKY);
+}
+#endif
+static void ahead_wait_go(void) {
+#ifdef __3DS__
+	pthread_mutex_unlock(&ahead.lock);
+	LightEvent_Wait(&aheadGo);
+	pthread_mutex_lock(&ahead.lock);
+#else
+	pthread_cond_wait(&ahead.cond, &ahead.lock);
+#endif
+}
+static void ahead_wait_done(void) {
+#ifdef __3DS__
+	pthread_mutex_unlock(&ahead.lock);
+	LightEvent_Wait(&aheadDone);
+	pthread_mutex_lock(&ahead.lock);
+#else
+	pthread_cond_wait(&ahead.cond, &ahead.lock);
+#endif
+}
+static void ahead_wake_go(void) {
+#ifdef __3DS__
+	LightEvent_Clear(&aheadDone);
+	LightEvent_Signal(&aheadGo);
+#else
+	pthread_cond_broadcast(&ahead.cond);
+#endif
+}
+static void ahead_wake_done(void) {
+#ifdef __3DS__
+	LightEvent_Signal(&aheadDone);
+#else
+	pthread_cond_broadcast(&ahead.cond);
+#endif
+}
 static bool aheadReady;    /* it has: that frame is emulated but not yet used */
 static uint32_t aheadFb[GBA_W * GBA_H]; /* the frame on screen, while the worker writes the next */
 
@@ -175,6 +220,7 @@ static struct {
 static void ww_step(void);
 static void ww_state_loaded(void);
 static float ww_rumble(float level);
+static void tilt_step(uint32_t keys);
 
 /* profile swallow: the game's keys held back while it matches (set in ss_setup) */
 static const MapProfile* swallowProf;
@@ -205,6 +251,7 @@ static void run_frame_body(uint32_t keys) {
 		}
 	}
 	ww_step();
+	tilt_step(keys); /* (GB-17) */
 	second_run_frame(keys); /* (second.c: the game's frame, with the Pinball and climb copies around it) */
 	++bugFrame;
 }
@@ -256,10 +303,13 @@ static void* ahead_worker(void* arg) {
 #else
 	int nice = 0;
 #endif
+#ifdef __3DS__
+	host_thread_raise("frame buffer", 3); /* (above the render worker it starved behind on core 2: 186 ms a frame in Azahar) */
+#endif
 	fprintf(stderr, "frame buffer: emulation thread started%s\n", nice ? " (priority raised)" : "");
 	pthread_mutex_lock(&ahead.lock);
 	for (;;) {
-		while (!ahead.busy && !ahead.quit) pthread_cond_wait(&ahead.cond, &ahead.lock);
+		while (!ahead.busy && !ahead.quit) ahead_wait_go();
 		if (ahead.quit) break;
 		uint32_t keys = ahead.keys;
 		double queued = ahead.queued;
@@ -270,7 +320,7 @@ static void* ahead_worker(void* arg) {
 		TRACE_ADD("emu.ahead_run", trace_ms() - t0);
 		pthread_mutex_lock(&ahead.lock);
 		ahead.busy = false;
-		pthread_cond_broadcast(&ahead.cond);
+		ahead_wake_done();
 	}
 	pthread_mutex_unlock(&ahead.lock);
 	return NULL;
@@ -282,6 +332,7 @@ static bool ahead_start(uint32_t keys) {
 	if (!ahead.started) {
 		ahead.quit = false;
 #ifdef __3DS__
+		ahead_events_init();
 		host_next_thread_core(host_ahead_core()); /* (the New 3DS's third core) */
 		host_next_thread_name("sec.frame buffer");
 #endif
@@ -292,7 +343,7 @@ static bool ahead_start(uint32_t keys) {
 		ahead.keys = keys;
 		ahead.queued = trace_ms();
 		ahead.busy = true;
-		pthread_cond_broadcast(&ahead.cond);
+		ahead_wake_go();
 	}
 	pthread_mutex_unlock(&ahead.lock);
 	return ok;
@@ -303,7 +354,7 @@ static void ahead_sync(void) {
 	if (!aheadInFlight) return;
 	double tW = trace_ms();
 	pthread_mutex_lock(&ahead.lock);
-	while (ahead.busy) pthread_cond_wait(&ahead.cond, &ahead.lock);
+	while (ahead.busy) ahead_wait_done();
 	pthread_mutex_unlock(&ahead.lock);
 	TRACE_ADD("emu.ahead_wait", trace_ms() - tW); /* the loop waiting for the frame emulated ahead */
 	aheadInFlight = false;
@@ -316,7 +367,7 @@ static void ahead_stop(void) {
 	pthread_mutex_lock(&ahead.lock);
 	bool started = ahead.started;
 	ahead.quit = true;
-	pthread_cond_broadcast(&ahead.cond);
+	ahead_wake_go();
 	pthread_mutex_unlock(&ahead.lock);
 	if (started) pthread_join(ahead.thread, NULL);
 	ahead.started = false;
@@ -325,7 +376,8 @@ static const MapProfile* pickProf; /* a compilation's profile (pick), or NULL */
 /* what the ROM is, by its CRC32 (the log, bug reports) */
 static const char* dump_text(char* buf, size_t n) {
 	const char* name;
-	if (profile_code_is_gb(emu.gameCode)) { /* (GB-14: No-Intro's Game Boy lists) */
+	/* (GB-14: No-Intro's Game Boy lists; a Game Boy game with a profile has its dumps listed as a GBA game's, GB-15) */
+	if (profile_code_is_gb(emu.gameCode) && profile_dump(emu.gameCode, emu.romCrc, NULL) == DUMP_UNLISTED) {
 		if (profile_gb_dump_known(emu.romCrc)) snprintf(buf, n, "CRC32 %08x, a known Game Boy dump", emu.romCrc);
 		else snprintf(buf, n, "CRC32 %08x, not a known Game Boy dump: modified (a hack, translation or patch), trimmed or a bad dump", emu.romCrc);
 	} else switch (profile_dump(emu.gameCode, emu.romCrc, &name)) {
@@ -929,6 +981,25 @@ static void cheat_move(int dir) {
 	}
 }
 
+/* Android without All files access (GbaDsActivity sets GBADS_FILES_ACCESS=0;
+ * a test sets it on the host): GBA DS keeps its files in the app's own folder,
+ * so cheat files a player put in "GBA DS/cheats" on the storage aren't seen
+ * (issue #168). The Cheats screen says so while it finds none, and where
+ * they go meanwhile. */
+static bool files_access_missing(void) {
+	const char* v = getenv("GBADS_FILES_ACCESS");
+	return v && !strcmp(v, "0");
+}
+
+static void files_access_hint(char* out, size_t size) {
+	const char* dir = cheats_dir();
+	static const char storage[] = "/storage/emulated/0/";
+	if (!strncmp(dir, storage, sizeof(storage) - 1)) dir += sizeof(storage) - 1;
+	snprintf(out, size,
+	         tr("GBA DS can't see your \"GBA DS\" folder: allow it All files access in Android's settings, or put cheat files in %s"),
+	         dir);
+}
+
 static void open_cheats(void) {
 	if (chtdl_built()) chtdl_refresh(cfg->stateDir); /* (libretro's list, fetched once a run, in the background) */
 	build_cheat_rows();
@@ -1075,7 +1146,11 @@ static void draw_cheats(int scr) {
 		ui_fill_round(scr, (SDL_Rect) { r.w - px * 4, by, px * 2, bh }, C_BTN_EDGE, px);
 	}
 	/* footer: the download's outcome or what it does, or the selected cheat's whole name when the row had to cut it */
-	if (cheatNote[0] || (cheatSel >= 0 && cheatSel < nCheatRows && cheatRows[cheatSel] == CHEAT_ROW_DL)) {
+	if (!cheatNote[0] && !cheats.n && files_access_missing()) {
+		char hint[400];
+		files_access_hint(hint, sizeof(hint));
+		ui_font_wrap(scr, TF_BODY, px * 6, g.footY - tcap / 2, r.w - px * 12, tcap, hint, C_GOLD);
+	} else if (cheatNote[0] || (cheatSel >= 0 && cheatSel < nCheatRows && cheatRows[cheatSel] == CHEAT_ROW_DL)) {
 		const char* note = cheatNote[0] ? cheatNote
 		                   : cheatDlHave ? tr("Gets this game's cheats from libretro-database again, replacing the ones downloaded before (CC BY-SA 4.0)")
 		                                 : tr("Gets this game's cheats from libretro-database, the cheats RetroArch uses (CC BY-SA 4.0)");
@@ -2614,74 +2689,77 @@ static void draw_hint(void) {
 
 /* While rewinding (L2): "Rewinding..." after a rewind sign (two arrows
  * pointing left) in a box like the hint's, larger, in the middle of the
- * second screen (with one screen, of the game screen); "Can't rewind
- * further" at the rewind buffer's start. While fast-forwarding (R2) the
- * same box says "Fast forwarding..." after two arrows pointing right. It
- * fades as rewinding or fast-forwarding stops. */
+ * second screen; "Can't rewind further" at the rewind buffer's start. While
+ * fast-forwarding (R2) the same box says "Fast forwarding..." after two
+ * arrows pointing right. It fades as rewinding or fast-forwarding stops.
+ * With one screen the box would sit over the game, so only the sign shows,
+ * small, on a key in a top corner: rewind's at the top left (greyed at the
+ * buffer's start), fast forward's at the top right. Settings > Speed and
+ * sound's "Rewind/Fast Forward on-screen indicators" (ff_rewind_signs) turns
+ * both off. */
 static int game_screen(void);
 static int rewindBox;       /* 0 none, 1 rewinding, 2 at the buffer's start (this frame) */
 static bool ffBox;          /* fast-forwarding (this frame) */
 static float rewindShown;   /* 0 .. 1 */
 static bool rewindRight;    /* the sign shown points right (fast-forward) */
+static bool rewindEnd;      /* the sign shown is at the rewind buffer's start */
 static const char* rewindText = N_("Rewinding...");
 
 static bool ffOnNow; /* fast forward switched on (its on/off hotkey): the small FF sign in the corner, not the box */
+/* the sign: two triangles side by side, pointing left (rewind) or right (fast-forward), ih high from ix, centred on cy */
+static void draw_rewind_sign(int s, int ix, int cy, int ih, bool right, SDL_Color fg) {
+	int half = ih / 2, tri = ih / 2;
+	for (int t = 0; t < 2; ++t) {
+		int x0 = ix + t * tri;
+		for (int i = 0; i < tri; ++i) {
+			int hh = half * (i + 1) / tri;
+			int x = right ? x0 + tri - 1 - i : x0 + i;
+			ui_fill(s, (SDL_Rect) { x, cy - hh, 1, hh * 2 }, fg);
+		}
+	}
+}
+
 static void draw_rewind(void) {
 	if (rewindBox) {
 		rewindShown = 1;
 		rewindRight = false;
-		rewindText = rewindBox == 2 ? N_("Can't rewind further"): N_("Rewinding...");
-	} else if (ffBox && ffOnNow) {
-		/* switched on (fast_forward_toggle), it can stay on for long: no box
-		 * over the second screen, a small "FF" sign in the game screen's
-		 * top right corner instead (beside the picture when there's room) */
-		rewindShown = 0;
-		int s = game_screen();
-		float px = ui_px(s);
-		int cap = px * 5, tw = ui_font_width(TF_BOLD, cap, "FF");
-		int pad = px * 3, ih = cap, tri = ih / 2, gap = px * 2, m = px * 3;
-		int w = pad + tri * 2 + gap + tw + pad, h = ih + pad * 2;
-		SDL_Rect r = screens[s].rect;
-		SDL_Rect b = { r.w - m - w, m, w, h };
-		SDL_Color fg = ui_key_ink();
-		ui_key(s, b, px * 2, KEY_PLAIN);
-		int ix = b.x + pad, cy = b.y + b.h / 2, half = ih / 2;
-		for (int t = 0; t < 2; ++t) {
-			for (int i = 0; i < tri; ++i) {
-				int hh = half * (i + 1) / tri;
-				ui_fill(s, (SDL_Rect) { ix + t * tri + tri - 1 - i, cy - hh, 1, hh * 2 }, fg);
-			}
-		}
-		ui_font_text(s, TF_BOLD, ix + tri * 2 + gap + tw / 2, cy, cap, "FF", fg, 0);
-		return;
+		rewindEnd = rewindBox == 2;
+		rewindText = rewindEnd ? N_("Can't rewind further"): N_("Rewinding...");
 	} else if (ffBox) {
 		rewindShown = 1;
 		rewindRight = true;
+		rewindEnd = false;
 		rewindText = N_("Fast forwarding...");
 	} else {
 		rewindShown = SDL_max(0.0f, rewindShown - 0.15f);
 	}
-	if (rewindShown <= 0) return;
-	int s = nScreens > 1 ? 1 - game_screen() : 0;
+	if (rewindShown <= 0 || !cfg->ffRewindSigns) return;
+	if (rewindShown < 0.35f) return; /* (a key doesn't fade: it goes) */
+	SDL_Color fg = ui_key_ink();
+	if (nScreens < 2 || (ffOnNow && !rewindBox)) {
+		/* one screen: the sign alone on a small key, in the top left (rewind) or top right (fast forward) corner.
+		 * (This fork: fast forward switched on with its on/off hotkey can stay on for long, so it gets the
+		 * small key too, in the game screen's corner, not the box over the second screen.) */
+		int s = nScreens < 2 ? 0 : game_screen();
+		float px = ui_px(s);
+		int ih = px * 7, pad = px * 3, m = px * 4;
+		int w = ih + pad * 2, h = ih + pad * 2;
+		SDL_Rect r = screens[s].rect;
+		SDL_Rect b = { rewindRight ? r.w - m - w : m, m, w, h };
+		ui_key(s, b, px * 3, KEY_PLAIN);
+		draw_rewind_sign(s, b.x + pad, b.y + b.h / 2, ih, rewindRight, rewindEnd ? G_DIS : fg);
+		return;
+	}
+	int s = 1 - game_screen();
 	float px = ui_px(s);
 	int cap = px * 10, tw = ui_font_width(TF_BOLD, cap, rewindText);
 	int padX = px * 8, padY = px * 6, ih = cap * 3 / 2, iw = ih, gap = px * 6;
 	int w = padX + iw + gap + tw + padX, h = SDL_max(cap, ih) + padY * 2;
 	SDL_Rect r = screens[s].rect;
 	SDL_Rect b = { (r.w - w) / 2, (r.h - h) / 2, w, h };
-	if (rewindShown < 0.35f) return; /* (a key doesn't fade: it goes) */
-	SDL_Color fg = ui_key_ink();
 	ui_key(s, b, px * 4, KEY_PLAIN);
-	/* the sign: two triangles side by side, pointing left (rewind) or right (fast-forward) */
-	int ix = b.x + padX, cy = b.y + b.h / 2, half = ih / 2, tri = iw / 2;
-	for (int t = 0; t < 2; ++t) {
-		int x0 = ix + t * tri;
-		for (int i = 0; i < tri; ++i) {
-			int hh = half * (i + 1) / tri;
-			int x = rewindRight ? x0 + tri - 1 - i : x0 + i;
-			ui_fill(s, (SDL_Rect) { x, cy - hh, 1, hh * 2 }, fg);
-		}
-	}
+	int ix = b.x + padX, cy = b.y + b.h / 2;
+	draw_rewind_sign(s, ix, cy, ih, rewindRight, fg);
 	ui_font_text(s, TF_BOLD, ix + iw + gap + tw / 2, cy, cap, rewindText, fg, 0);
 }
 
@@ -5334,7 +5412,7 @@ static void* keeper_worker(void* arg) {
 			}
 			/* (a frame the frame buffer's worker is running comes first) */
 			pthread_mutex_lock(&ahead.lock);
-			while (ahead.busy) pthread_cond_wait(&ahead.cond, &ahead.lock);
+			while (ahead.busy) ahead_wait_done();
 			pthread_mutex_unlock(&ahead.lock);
 			run_frame(keys);
 			keeper_audio();
@@ -5515,6 +5593,15 @@ static bool peekLatched; /* peek_toggle: switched on */
  * and gyro (WarioWare: Twisted!) from the left stick (tilt = stick), scaled
  * as mGBA's own SDL front end does: tilt the stick's position, turning its
  * left and right */
+/* the left stick as -32767..32767 each way, with a small dead zone (ui_left_stick gives -1..1) */
+static bool tilt_stick(int* x, int* y) {
+	float fx, fy;
+	ui_left_stick(&fx, &fy);
+	*x = (int) (fx * 32767.0f), *y = (int) (fy * 32767.0f);
+	if (abs(*x) < 4000) *x = 0;
+	if (abs(*y) < 4000) *y = 0;
+	return true;
+}
 static bool tilt_on(void) {
 	return !strcmp(cfg->tilt, "stick");
 }
@@ -5523,17 +5610,17 @@ static int32_t tilt_x(struct mRotationSource* s) {
 	static bool told;
 	if (!told) told = true, fprintf(stderr, "tilt: the game reads the tilt sensor (%s)\n", tilt_on() ? "left stick" : "off");
 	int x, y;
-	return tilt_on() && ui_left_stick(&x, &y) ? x * 0x3800 : 0;
+	return tilt_on() && tilt_stick(&x, &y) ? x * 0x3800 : 0;
 }
 static int32_t tilt_y(struct mRotationSource* s) {
 	(void) s;
 	int x, y;
-	return tilt_on() && ui_left_stick(&x, &y) ? y * 0x3800 : 0;
+	return tilt_on() && tilt_stick(&x, &y) ? y * 0x3800 : 0;
 }
 static int32_t gyro_z(struct mRotationSource* s) {
 	(void) s;
 	int x, y;
-	return tilt_on() && ui_left_stick(&x, &y) ? x * 11000 : 0;
+	return tilt_on() && tilt_stick(&x, &y) ? x * 11000 : 0;
 }
 static struct mRotationSource tiltSource = { .readTiltX = tilt_x, .readTiltY = tilt_y, .readGyroZ = gyro_z };
 
@@ -5936,6 +6023,13 @@ static void make_logo_canvas(void) {
 
 
 #include "ww_twisted.inc"
+#include "gb_tilt.inc" /* (GB-17: a Game Boy cartridge's tilt sensor) */
+
+/* the second screen's scale for a picture made at 2x (the HUD's): Pixel Perfect in whole GBA pixels, as a
+ * GBA-sized picture on that screen is */
+static const char* map_scale_2x(void) {
+	return strcmp(cfg->mapScale, "integer") ? cfg->mapScale : "integer-2x";
+}
 
 static void draw_game(void) {
 	bool dim = false;
@@ -5993,14 +6087,14 @@ static void draw_game(void) {
 		} else if (shown == SHOWN_HUD) {
 			/* the HUD picture is at 2x: a grid cell per GBA pixel */
 			ui_fill(s, (SDL_Rect) { 0, 0, r.w, r.h }, borderColor);
-			if (hud.hooks.layers) hud_layers_draw(s, cfg->mapScale, (SHADER_ON ? 2 : 0) | UI_PIX_UPSCALE);
-			else ui_image_pixels(s, hudTex, HUD_CW, HUD_CH, cfg->mapScale, (SHADER_ON ? 2 : 0) | UI_PIX_UPSCALE);
+			if (hud.hooks.layers) hud_layers_draw(s, map_scale_2x(), (SHADER_ON ? 2 : 0) | UI_PIX_UPSCALE);
+			else ui_image_pixels(s, hudTex, HUD_CW, HUD_CH, map_scale_2x(), (SHADER_ON ? 2 : 0) | UI_PIX_UPSCALE);
 		} else if (shown == SHOWN_MAP) {
 			ui_fill(s, (SDL_Rect) { 0, 0, r.w, r.h }, borderColor);
 			ui_image_pixels(s, mapTex, sec.mapW, sec.mapH, cfg->mapScale, SHADER_ON | UI_PIX_UPSCALE);
 		} else if ((logoCanvasTex[0] || logoCanvasTex[1]) && logoCanvas2x) {
 			/* hud.logoScale: the logo made at 2x like the HUD picture, a grid cell per GBA pixel */
-			ui_image_pixels(s, logoCanvasTex, HUD_CW, HUD_CH, cfg->mapScale, (SHADER_ON ? 2 : 0) | UI_PIX_UPSCALE);
+			ui_image_pixels(s, logoCanvasTex, HUD_CW, HUD_CH, map_scale_2x(), (SHADER_ON ? 2 : 0) | UI_PIX_UPSCALE);
 		} else if ((logoCanvasTex[0] || logoCanvasTex[1]) && logoSub > 1) {
 			/* a scraped logo at full resolution (GEN-11): its picture made at
 			 * LOGO_SUB pixels per GBA pixel, onto where the GBA picture goes */
@@ -6025,6 +6119,7 @@ static void draw_game(void) {
 		/* whatever this screen shows: map, HUD, logo or nothing */
 		if (overlay_on(s)) draw_overlay(s, 1);
 		if (dim) ui_dim(s, 120);
+		if (sec.blackLevel > 0) ui_dim(s, (Uint8) sec.blackLevel); /* (the profile's blackIf: a pause) */
 	}
 	draw_osd();
 }
@@ -6512,6 +6607,7 @@ static void take_screenshot(void) {
 static void ss_setup(const char* rom, const char* code) {
 	singleShowsMap = false;
 	ww_setup(NULL, rom);
+	tilt_setup(); /* (GB-17) */
 	{
 		const MapProfile* cp = profile_find(code);
 		ctlProf = cp && (cp->controls.fourFace || cp->controls.snes.bottom) ? cp : NULL;
@@ -6634,15 +6730,24 @@ static void patches_setup(const char* rom) {
 /* The logo loaded again, and every picture it's in made again (extracted at
  * last, or a scraped / own logo's pixelate switched: GEN-11). */
 static void logo_refresh(void) {
+	Uint64 t0 = SDL_GetPerformanceCounter();
 	ui_free_image(logoTex);
 	ui_free_image(logoCanvasTex);
 	logoSub = 1;
 	bool got = ui_load_logo(cfg, romPath, emu.gameCode, emu.romCrc, logoTex, &logoW, &logoH, &logoPixel);
+	Uint64 t1 = SDL_GetPerformanceCounter();
 	logoProvisional = ui_logo_provisional();
 	hud_logo_prime();
-	if (!got) return;
-	make_logo_canvas();
-	second_logo_changed(); /* (second.c: every picture the logo is in made again) */
+	if (got) {
+		make_logo_canvas();
+		second_logo_changed(); /* (second.c: every picture the logo is in made again) */
+	}
+	logo_fresh_drop();
+	if (debug) {
+		double f = 1000.0 / SDL_GetPerformanceFrequency();
+		fprintf(stderr, "frame %llu: logo picked up in %.1f ms (loading it %.1f)\n", (unsigned long long) sec.frame,
+		        (SDL_GetPerformanceCounter() - t0) * f, (t1 - t0) * f);
+	}
 }
 
 /* The 5-second health report and the sound delay's automatic raising. One per
@@ -7141,6 +7246,7 @@ static enum GameExit game_run_inner(Config* c, const char* rom, bool fromLibrary
 	ROW(PG_SPEED, "rewind_seconds");
 	ROW(PG_SPEED, "fast_forward");
 	ROW(PG_SPEED, "ff_mute");
+	ROW(PG_SPEED, "ff_rewind_signs");
 	ROW(PG_SPEED, "cpu_boost");
 	ROW(PG_SPEED, "save_on_quit");
 	ROW(PG_SPEED, "auto_load");
@@ -7314,7 +7420,7 @@ static enum GameExit game_run_inner(Config* c, const char* rom, bool fromLibrary
 			}
 			lastLoop = SDL_GetTicks();
 		}
-		ui_stick_dpad(cfg->leftStickDpad || menuOpen || barShown > 0); /* (#57: off for the game only) */
+		ui_stick_dpad((cfg->leftStickDpad && !tilt.on) || menuOpen || barShown > 0); /* (#57: off for the game only; GB-17: a tilt game's stick tilts) */
 		menu_layout_sync();
 		if (!ui_events()) {
 			exitTo = GAME_QUIT_APP;
@@ -7340,6 +7446,7 @@ static enum GameExit game_run_inner(Config* c, const char* rom, bool fromLibrary
 				int ts = ui_touch_screen();
 				float u = ui_px(ts);
 				if (ww_pointer(&p)) continue; /* WarioWare: Twisted!'s dial and buttons */
+				if (!tbDown && tilt_pointer(&p)) continue; /* GB-17: a Game Boy tilt cartridge's drag (and taps) */
 				if (p.kind == 1 && toggle_btn_hit(p.screen, p.x, p.y)) {
 					/* the toggle button: its tap is its own, before "a tap opens the menu" */
 					tbDown = true, tbGX = p.x, tbGY = p.y;
@@ -8230,6 +8337,7 @@ static enum GameExit game_run_inner(Config* c, const char* rom, bool fromLibrary
 		if (tallLive) shownFb = cfg->swap ? tallBot : tallTop, shownPitch = GBA_W; /* (profile.tall: the table's upper half on the top screen) */
 		if (ghost_mode() != GH_OFF) shownFb = ghost_frame(shownFb && shownPitch == GBA_W ? shownFb : emu_fb(&emu), ghost_mode()), shownPitch = GBA_W;
 		if (dots_on()) shownFb = dots_filter(shownFb && shownPitch == GBA_W ? shownFb : emu_fb(&emu)), shownPitch = GBA_W;
+		if (hud.gameShown) shownFb = hud.gameShown, shownPitch = GBA_W; /* (hud.slide: the picture moving across the seam) */
 #ifdef __3DS__
 		emu_fb_to_gpu(&emu, ff || rewinding);
 #endif
@@ -8432,8 +8540,9 @@ static enum GameExit game_run_inner(Config* c, const char* rom, bool fromLibrary
 		web_sleep(wait > 0 ? (unsigned) (wait * 1000) : 0);
 		logo_step(); /* (a logo a frame: the game's own, started without the game list) */
 #else
-		/* the core's spare-time work, while a millisecond is left */
-		if (!ff && !rewinding) {
+		/* the core's spare-time work, while a millisecond is left (it's for between frames: not while the frame
+		 * buffer's worker runs one on the same core, whose recompiler it would write to from this thread) */
+		if (!ff && !rewinding && !aheadInFlight) {
 			while (wait > 0.001 && emu_idle_step(&emu)) wait = next - SDL_GetPerformanceCounter() / freq;
 		}
 		if (wait > 0) {

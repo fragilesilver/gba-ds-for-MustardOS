@@ -2770,3 +2770,15 @@ msgstr "GBA で重かったゲーム向け: CPU を速く動かし、本来の�
 
 msgid "Not available in this game: only games tested with a faster CPU have it"
 msgstr "このゲームでは使えません: CPU 高速化で動作を確かめたゲームだけです"
+
+# ff_rewind_signs: the rewind / fast-forward sign (one screen: a corner)
+msgid "Rewind/Fast Forward on-screen indicators"
+msgstr "巻き戻し・早送りの画面表示"
+
+msgid "What shows while rewinding or fast-forwarding. With two screens, a box in the middle of the second screen. With one, a small sign in a top corner."
+msgstr "巻き戻しや早送り中に表示されるもの。2画面ではセカンドスクリーンの中央に枠、1画面では上の隅に小さなマーク。"
+
+#: src/game.c:998
+#, c-format
+msgid "GBA DS can't see your \"GBA DS\" folder: allow it All files access in Android's settings, or put cheat files in %s"
+msgstr "GBA DS から「GBA DS」フォルダが見えません。Android の設定ですべてのファイルへのアクセスを許可するか、チートファイルを %s に置いてください。"

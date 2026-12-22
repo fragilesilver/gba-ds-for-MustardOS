@@ -207,7 +207,8 @@ with `hud_layers` (on by default here), Kurukuru Kururin's second screen is wron
 pieces don't fade with the picture, vanish while it's held at a level's end, and the moving
 background behind them is out of date (the desktop app with `--hud_layers=1` shows the same;
 the other HUD games tried there, ten of them, match the HUD drawn as one picture).
-`hud_layers = 0` in `sdmc:/3ds/gba-ds/gba-ds.cfg` draws it as before.
+`hud_layers = 0` in `sdmc:/3ds/gba-ds/gba-ds.cfg` draws it as before. Fixed in 0.0.12-dev
+(pull request #131): `hud_layers` is left off for a HUD with a live background (`hud.bgLive`).
 
 0.0.8-dev (2026-12-01): the 32 MiB cartridges start. MOTHER 3, Kingdom Hearts:
 Chain of Memories and Yu-Gi-Oh! Ultimate Masters 2006 didn't on 0.0.7-alpha
@@ -338,8 +339,15 @@ gets its races to 60 frames a second on a New 3DS:
   for blocks events fall in often and in at most a third of the code
   memory, and a full part of a stretch's leftover room used as a stretch of
   its own; a race's code levels off at about 8 of its 13 MiB.
-- The game's battery save written to the SD card on a thread of its own.
+- The game's battery save written to the SD card on a thread of its own, at
+  the game's priority (a step below, it waited out a logo being made beside
+  the game: 2.4 s, PR #162).
 - The HUD's backdrop scaled in whole numbers (floats took 76 ms).
+- armGBA's scalar renderer (the ARM11 has no NEON) doing less work for the
+  same picture: sprites a tile row at a time, sprite merges over the columns
+  sprites wrote, branch-light text tiles, the frame row written four words a
+  store (`emu/armgba-patches` 0028-0031, PR #163: the render worker 2-9%
+  quicker a frame in most scenes that draw a lot, on a New 2DS XL).
 
 A race still has the odd frame of 18-22 ms here and there, in busy stretches
 (about 9 ms of emulating on average, the HUD 2-4, drawing 2.5).

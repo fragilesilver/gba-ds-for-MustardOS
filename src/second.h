@@ -58,6 +58,7 @@ typedef struct {
 	 * without a map): keep showing the last map, dimmed. */
 	bool mapInactive;
 	bool logoForced;        /* the profile's logoIf matches (or held): the logo for now */
+	int blackLevel;         /* the profile's blackIf: the second screen this dark, 0 (as it is) to 255 (black) */
 	int logoHolding;        /* frames logoIf's logo is held after it stops matching */
 	bool overOn, overDirty; /* the HUD's pieces over the map (hud.overMap); the picture to be uploaded again */
 	bool liveOn;            /* a profile's own live picture is up (liveView): drawn as it is */
@@ -73,6 +74,7 @@ typedef struct {
 	int fadeLevel;
 	bool fadeUpload;        /* the picture is uploaded again this frame for the fade, one picture or not */
 	bool capSubject;
+	bool capRoom; /* (the capture's new subject is a room's change, not a loaded state: keepPage) */
 	/* ONPRESS views (GEN-14): the other view is up (viewAlt), a capture of the view wanted is to be asked for now (pressCap), how many captures have come in (capDone), and which one the press waits for (tgCapWant; 0: not asked for yet) */
 	bool viewAlt, pressCap, viewWait;
 	unsigned capDone, tgCapWant;
@@ -86,6 +88,7 @@ typedef struct {
 		int sinceMapRequest;
 		int lastFails;
 		bool forceMap, wasDark;
+		bool forceRoom; /* (forceMap for a room transition seen as a dark frame, not a loaded state: keepPage) */
 		long refreshAt;
 	} refresh;
 	/* owned by the second screen: the hidden copy that captures the map
@@ -157,7 +160,9 @@ void second_new_subject(void);
  * again. A state loaded (after second_jump): its GBA DS block (malloc'd,
  * taken over; NULL: none) is put back by the next second_frame_start, called
  * at the start of each frame before the game's; a later load's before then
- * replaces it (freed). Then second_new_subject. */
+ * replaces it (freed). Then second_new_subject. A jump with neither a state
+ * loaded nor a restart after it by the next second_step is a step back of the
+ * app's rewind buffer, two frames (hud.keepNotRewound). */
 void second_jump(void);
 /* the game restarted (after second_jump), and the logo changed (the host's
  * logoLoad now gives another: extracted at last, or switched) */

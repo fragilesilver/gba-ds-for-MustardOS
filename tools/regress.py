@@ -113,7 +113,7 @@ def dump_error(case, rom):
             if line.startswith("| Dumps |") or line.startswith("| Mods |"):
                 tested = tested if tested is not None else {}
                 for part in line.split(" · "):
-                    m = re.search(r"`([A-Z0-9]{4})`", part)
+                    m = re.search(r"`([A-Z0-9]{4}|[gc][0-9a-z]{3})`", part)
                     if m:
                         tested.setdefault(m.group(1), set()).update(re.findall(r"`([0-9a-f]{8})` \(tested\)", part))
         _testedDumps[rules] = tested
@@ -358,7 +358,9 @@ def run_app(case, args, workdir):
             f.write("%d %s\n" % (frame, what))
     # (the start-up hint is timed in real seconds: off, so the pictures are exact;
     # overlays off, so the goldens are the games' pictures alone: a case can turn them on)
-    cmd = [args.bin, "--state-dir=" + statedir, "--input-script=" + script, "--quick_bar_hint=0", "--overlays=off", "--patch_dir=" + patchdir] + extra
+    # (audio_auto off: on a busy machine the sound runs dry, and its "Sound delay raised" notice, by the
+    # machine's speed, got into pictures)
+    cmd = [args.bin, "--state-dir=" + statedir, "--input-script=" + script, "--quick_bar_hint=0", "--overlays=off", "--audio_auto=0", "--patch_dir=" + patchdir] + extra
     for k, v in case.get("config", {}).items():
         cmd.append("--%s=%s" % (k, v))
     if case.get("state"):
@@ -942,7 +944,7 @@ def main():
             slug = os.path.basename(doc)[:-3]
             row = next((l for l in open(doc) if l.startswith("| Releases")), "")
             mine = [c for c in load_cases([]) if c["slug"] == slug]
-            for code in re.findall(r"`([A-Z0-9]{4})`", row):
+            for code in re.findall(r"`([A-Z0-9]{4}|[gc][0-9a-z]{3})`", row):
                 cs = [c for c in mine if c.get("rom") == code]
                 if not cs:
                     thin.append((code, slug, "no case at all"))

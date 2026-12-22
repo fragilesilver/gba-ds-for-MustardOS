@@ -77,6 +77,7 @@ typedef struct ArmCore {
 	/* armgba_picture_thread: the render workers widen the frames they hand over, into wideBuf in turn, and
 	 * e->fbRaw points at the one that holds the frame taken (fbOwn is the one this machine made) */
 	uint32_t* fbOwn;
+	uint32_t* testWide; /* (desktop tests, GBADS_TEST_PITCH: the live picture with rows as far apart as raw_picture's) */
 	uint32_t* wideBuf[2];
 	bool wideLinear;   /* raw_picture: wideBuf is linear memory, written back by the worker, that the copy engine reads as it is */
 	unsigned widePitch; /* ... and the words a row of it has (256: one transfer tiles it; 240: two passes) */
@@ -640,6 +641,7 @@ static bool saver_start(void) {
 	saver.quit = false;
 #ifdef __3DS__
 	host_next_thread_name("battery save");
+	host_next_thread_level(); /* (a step below the game it waited behind a logo being made: 2.4 s to start, a first start's save) */
 #endif
 	saver.started = pthread_create(&saver.thread, NULL, saver_main, NULL) == 0;
 	return saver.started;
@@ -1482,6 +1484,7 @@ void emu_close(Emu* e) {
 	if (e->core) {
 		if (AC(e)->fbOwn) e->fbRaw = AC(e)->fbOwn;
 		e->fbPitch = GBA_W;
+		free(AC(e)->testWide);
 		if (rewindOwner == e) emu_rewind_deinit();
 		close_core(AC(e));
 		e->core = NULL;
@@ -1804,6 +1807,17 @@ static void take_picture(Emu* e) {
 	/* (the marks are in the fourth bytes, which emu_bright doesn't read) */
 	c->bright = wide ? bright_sum(wide == c->wideBuf[1]) : -1;
 	e->fbPainted = false;
+#ifndef __3DS__
+	static int testPitch = -1;
+	if (testPitch < 0) testPitch = getenv("GBADS_TEST_PITCH") ? atoi(getenv("GBADS_TEST_PITCH")) : 0;
+	if (testPitch > GBA_W && e->audio && emu_pitch(e) == GBA_W && (c->testWide || (c->testWide = malloc((size_t) testPitch * GBA_H * 4)))) {
+		for (int y = 0; y < GBA_H; ++y) memcpy(&c->testWide[y * testPitch], &e->fbRaw[y * GBA_W], GBA_W * sizeof(uint32_t));
+		e->fbRaw = c->testWide;
+		e->fbPitch = (uint32_t) testPitch;
+		static bool said;
+		if (!said) said = true, fprintf(stderr, "test: the live picture's rows are %d words apart (GBADS_TEST_PITCH)\n", testPitch);
+	}
+#endif
 }
 
 static void run_frame(Emu* e, uint32_t keys, bool draw) {
@@ -2337,7 +2351,9 @@ static bool rules_match(const ArmCore* c, uint16_t a, uint16_t b, uint16_t attrC
 		const SpriteRule* r = &c->rules[i];
 		if (x >= r->x0 && x <= r->x1 && y >= r->y0 && y <= r->y1 && tile >= r->tileMin && tile <= r->tileMax &&
 		    (r->prio < 0 || prio == r->prio) && (!r->palMask || (r->palMask >> pal & 1)) &&
-		    (!r->tagged || (!transformed && (b & r->tagged))) && (!r->shapes || (r->shapes >> (shape * 4 + size) & 1))) {
+		    (!r->tagged || (!transformed && (b & r->tagged))) && (!r->shapes || (r->shapes >> (shape * 4 + size) & 1)) &&
+		    (!r->modes || (r->modes >> ((a >> 10) & 3) & 1)) &&
+		    (!r->plain || !transformed)) {
 			return true;
 		}
 	}
@@ -2515,6 +2531,7 @@ static struct {
 	unsigned grabMask;
 	uint16_t grabCnt;
 	bool grabbing, grabbed;
+	bool grabSky; /* emu_hud_grab_sky: that grab keeps the game's palette 0 */
 	uint32_t grabNeed; /* (hooks.secondCount the grab's picture has) */
 	uint32_t hudNeed; /* (and the first HUD picture after the split changed) */
 	int prioBelow;
@@ -2602,7 +2619,9 @@ static bool second_hidden(void* context, uint16_t a, uint16_t b, uint16_t attrC)
 		const SpriteRule* r = &split.objs[i];
 		if (x >= r->x0 && x <= r->x1 && y >= r->y0 && y <= r->y1 && tile >= r->tileMin && tile <= r->tileMax &&
 		    (r->prio < 0 || prio == r->prio) && (!r->palMask || (r->palMask >> pal & 1)) &&
-		    (!r->tagged || (!transformed && (b & r->tagged))) && (!r->shapes || (r->shapes >> (shape * 4 + size) & 1))) {
+		    (!r->tagged || (!transformed && (b & r->tagged))) && (!r->shapes || (r->shapes >> (shape * 4 + size) & 1)) &&
+		    (!r->modes || (r->modes >> ((a >> 10) & 3) & 1)) &&
+		    (!r->plain || !transformed)) {
 			return false;
 		}
 	}
@@ -2683,6 +2702,7 @@ static void split_line(void* context, struct RenderLine* l) {
 		/* the game moves its map and menus between layers (between frames
 		 * and, as a panel slides, between lines): picked for each line */
 		unsigned m = bgs_below(io, split.prioBelow) & ~split.keepBgs;
+		if (split.baseMask) m &= split.baseMask;
 		if (m != split.bgMask) {
 			split.bgMask = m;
 			split.gameHide = m;
@@ -2722,6 +2742,11 @@ static void split_line(void* context, struct RenderLine* l) {
 		if (!split.grabbing) split.grabNeed = split.core->hooks.secondCount + (SPLIT_LATE ? 2 : 1);
 		split.grabbing = true;
 		split_layers(split.grabMask, false);
+	}
+	/* (emu_hud_grab_sky: the second picture's backdrop the game's own on each line of the grab, a sky painted there) */
+	if (split.grabSky && split.grabbing) {
+		const struct GBA* g = (const struct GBA*) (l->vram - offsetof(struct GBA, vram));
+		c->hooks.secondBackdrop = (uint16_t) (g->palette[0] | g->palette[1] << 8);
 	}
 	if (bandOn && !split.prioBelow) {
 		/* the band: lines with sprites off (the rest of the screen has them
@@ -2778,6 +2803,7 @@ static void split_frame(ArmCore* c) {
 		split.grabBuf = NULL;
 		split.grabbed = true;
 		split_layers(split.bgMask, split.nObjs > 0 || split.nKeep > 0);
+		if (split.grabSky) c->hooks.secondBackdrop = HUD_CLEAR_555, split.grabSky = false;
 	}
 }
 
@@ -2879,6 +2905,10 @@ void emu_hud_rows(int rows) {
 	splitRows = rows;
 }
 
+void emu_hud_rows_black(int rows) {
+	(void) rows; /* (not on armGBA: its renderer draws whole frames) */
+}
+
 void emu_hud_band(bool on, bool copy, bool watch) {
 	if (on != bandOn) memset(bandNormal, 0, sizeof(bandNormal)), lastBandY0 = 0, lastBandY1 = -1;
 	bandOn = on;
@@ -2895,6 +2925,18 @@ bool emu_hud_band_rows(int* y0, int* y1) {
 void emu_hud_game_reg(uint32_t addr, uint16_t bits) {
 	gameRegAddr = addr;
 	gameRegBits = bits;
+}
+
+/* (not on armGBA yet: the game screen keeps its own backdrop, so hud.gameBack stays off there) */
+bool emu_hud_game_backdrop(Emu* e, bool on) {
+	(void) e, (void) on;
+	return false;
+}
+
+/* (not on armGBA yet: a hud.key layer's coloured pixels stay with the rest of their layer, so TOCA World Touring
+ * Cars' rev needle stays on the game screen and SEGA Rally Championship's snow goes up with its HUD) */
+void emu_hud_key(Emu* e, int bg, int lo, int hi, int x0, int y0, int x1, int y1, bool toHud) {
+	(void) e, (void) bg, (void) lo, (void) hi, (void) x0, (void) y0, (void) x1, (void) y1, (void) toHud;
 }
 
 uint32_t emu_hud_clear(void) {
@@ -2927,6 +2969,27 @@ void emu_hud_grab(Emu* e, unsigned bgMask, uint32_t* buf) {
 	split.grabCnt = 0;
 	split.grabBuf = buf;
 	split.grabbed = false;
+	split.grabSky = false;
+}
+
+/* (armGBA draws a grab whole, and every line each frame, already) */
+void emu_hud_redraw(bool on) {
+	(void) on;
+}
+
+void emu_hud_grab_sky(Emu* e) {
+	(void) e;
+	if (split.grabBuf) split.grabSky = true;
+}
+
+/* (armGBA draws no shifted copy of a sliding map: it comes up once it's in its place) */
+void emu_hud_slide(const SpriteRule* anchor, int x, const SpriteRule* group) {
+	(void) anchor, (void) x, (void) group;
+}
+
+bool emu_hud_slid(int* dx, int* w) {
+	*dx = 0, *w = 1;
+	return false;
 }
 
 void emu_hud_grab_cnt(Emu* e, uint16_t cnt, uint32_t* buf) {
@@ -2981,6 +3044,19 @@ int emu_cheats_add(Emu* e, const char* name, const char* const* codes, int n, in
 void emu_set_gyro(Emu* e, int32_t value) {
 	ArmCore* c = e ? AC(e) : NULL;
 	if (c && c->gba) c->gba->gpio.gyroZ = value;
+}
+/* (GB-18: no Game Boy games here) */
+bool emu_gb_state_keep(Emu* e, void* into, const void* from, bool vram, const EmuGbRange* ram, int n) {
+	(void) e, (void) into, (void) from, (void) vram, (void) ram, (void) n;
+	return false;
+}
+/* (GB-17: no Game Boy games here) */
+void emu_set_tilt(Emu* e, int x, int y) {
+	(void) e, (void) x, (void) y;
+}
+bool emu_gb_tilt(const Emu* e) {
+	(void) e;
+	return false;
 }
 
 bool emu_has_solar(Emu* e) {

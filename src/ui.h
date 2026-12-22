@@ -89,6 +89,7 @@ bool ui_one_display(void); /* the screens are cut from one display's window (not
 void ui_layout_pictures(void);
 /* the left stick as the D-pad (issue #57); on in the menus whatever the setting */
 void ui_stick_dpad(bool on);
+void ui_left_stick(float* x, float* y); /* (-1 to 1, right and down positive: GB-17) */
 /* The pixels per inch of each screen, if known (0 if not). */
 float ui_screen_ppi(int screen);
 int ui_touch_screen(void); /* index into screens[] */
@@ -110,7 +111,6 @@ void ui_focus_alone(bool alone);
 void ui_peek(bool on);
 /* The device's rumble motor on or off (the rumble setting off: off). */
 /* The first controller's left stick (dead zone applied); false: none. */
-bool ui_left_stick(int* x, int* y);
 /* A touchscreen to swipe on (or a desktop window's mouse): the quick bar's hint. */
 bool ui_touch_available(void);
 int ui_other_screen(void); /* the non-touch screen, or the touch screen if there's only one */
