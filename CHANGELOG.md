@@ -1,6 +1,6 @@
 # Changelog
 
-## v1.9.5+muos: GBA DS External Core for muOS (not yet released)
+## v1.9.5+muos: GBA DS External Core for muOS (2026-12-23)
 
 Upstream GBA DS v1.9.5 (its sections below, from v1.9.1) with muOS support. Since v1.9+muos:
 
